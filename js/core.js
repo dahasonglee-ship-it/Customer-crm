@@ -246,6 +246,7 @@ function persist(silent) {
     localStorage.setItem(STORE_KEY, JSON.stringify(DB));
     App.lastSaved = new Date();
     updateSaveIndicator();
+    if (typeof scheduleSheetBackup === 'function') scheduleSheetBackup();
     if (!silent) toast('저장되었습니다', 'ok');
   } catch (e) {
     console.error(e);
@@ -257,9 +258,12 @@ function updateSaveIndicator() {
   if (typeof document === 'undefined') return;
   const el = document.getElementById('save-indicator');
   if (!el) return;
-  if (!App.lastSaved) { el.textContent = '자동 저장 켜짐'; return; }
-  const d = App.lastSaved;
-  el.textContent = '자동 저장 · ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  if (!App.lastSaved) { el.textContent = '자동 저장 켜짐'; }
+  else {
+    const d = App.lastSaved;
+    el.textContent = '자동 저장 · ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  if (typeof updateSheetIndicator === 'function') updateSheetIndicator();
 }
 
 /* -------------------------------- 시드 데이터 -------------------------------- */

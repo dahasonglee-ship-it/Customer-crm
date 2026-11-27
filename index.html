@@ -63,7 +63,7 @@
         <p>💡 빠른 고객 조회</p>
         <span>고객관리에서 이름이나 번호 뒷자리만 입력하면 성향과 진행 중인 업무가 바로 뜹니다.</span>
       </div>
-      <p class="sidebar-note">모든 자료는 이 기기 브라우저에만 저장됩니다.</p>
+      <p class="sidebar-note">자료는 이 기기 브라우저에 저장되고, 설정하면 구글 시트로도 백업됩니다.</p>
     </div>
   </aside>
 
@@ -80,6 +80,7 @@
       </div>
       <div class="topbar-actions">
         <span class="save-indicator" id="save-indicator">자동 저장 켜짐</span>
+        <a class="sheet-indicator" id="sheet-indicator" href="#/data" hidden></a>
         <a class="icon-btn" href="#/data" aria-label="백업·설정">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
         </a>
@@ -103,7 +104,7 @@
 
     <footer class="app-footer">
       <span id="footer-store">내 매장</span> · 고객·업무 관리 CRM
-      <span class="footer-dot">·</span> 자료는 이 기기의 브라우저(localStorage)에만 저장됩니다.
+      <span class="footer-dot">·</span> 자료는 이 기기의 브라우저(localStorage)에 저장되고, 구글 시트 백업을 켜면 시트에도 보관됩니다.
     </footer>
   </div>
 
