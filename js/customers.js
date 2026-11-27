@@ -255,7 +255,7 @@ function openCustomerForm(id, prefillName) {
           field('생년월일', 'birth', c ? c.birth : '', { type: 'date' }) +
         '</div>' +
         '<label class="field"><span>성향 태그</span>' +
-          '<input name="tags" value="' + esc(c && c.tags ? c.tags.join(', ') : '') + '" placeholder="예) VIP, 기계변경 잦음, 어르신">' +
+          '<input name="tags" aria-label="성향 태그" value="' + esc(c && c.tags ? c.tags.join(', ') : '') + '" placeholder="예) VIP, 기계변경 잦음, 어르신">' +
           '<div class="tag-suggest">' + TAG_SUGGESTIONS.map(function (t) {
             return '<button type="button" data-action="tag-suggest" data-tag="' + esc(t) + '">+ ' + esc(t) + '</button>';
           }).join('') + '</div>' +

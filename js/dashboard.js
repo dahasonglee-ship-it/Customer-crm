@@ -28,7 +28,7 @@ function renderDashboard(params) {
 
   const slotRows = slots.map(function (time) {
     const info = alertSlotInfo(time);
-    let stateText = info.count ? info.count + '건 확인' : '확인할 업무 없음';
+    let stateText = info.count ? info.count + '건' : '확인할 업무 없음';
     let tone = info.count ? 'warn' : 'muted';
     let stateLabel = '확인 필요';
     if (rec.dismissed.indexOf(time) !== -1) {

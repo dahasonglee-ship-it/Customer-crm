@@ -2,8 +2,8 @@
 
 관보님을 위한 매장 고객·업무 관리 웹앱입니다. 빌드 도구 없이 브라우저에서 바로 열리고, GitHub Pages · Vercel · Firebase Hosting 어디에나 그대로 올릴 수 있는 정적 사이트입니다.
 
-- **배포 주소**: https://dahasonglee-ship-it.github.io/customer-crm/
-- **저장소**: https://github.com/dahasonglee-ship-it/customer-crm
+- **배포 주소**: https://dahasonglee-ship-it.github.io/Customer-crm/
+- **저장소**: https://github.com/dahasonglee-ship-it/Customer-crm
 
 ## 바로 열기
 

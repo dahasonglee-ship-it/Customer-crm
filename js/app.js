@@ -142,7 +142,7 @@ function openAlertModal(focusTime) {
     '<div class="modal-foot">' +
       '<span class="muted-text left">알림 항목 ' + total + '건</span>' +
       '<button type="button" class="btn ghost" data-close>나중에</button>' +
-      '<button type="button" class="btn primary" data-action="alert-dismiss">오늘 알림 확인</button>' +
+      '<button type="button" class="btn primary" data-action="alert-dismiss" autofocus>오늘 알림 확인</button>' +
     '</div>';
 
   openModal(html);
