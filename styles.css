@@ -1270,6 +1270,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 @media (max-width: 880px) {
   .app { grid-template-columns: minmax(0, 1fr); }
   .only-mobile { display: grid !important; }
+  .sheet-indicator { display: none; }
   .sidebar {
     position: fixed;
     left: 0;

@@ -188,14 +188,29 @@ function sheetJsonp(url, params, timeoutMs) {
 }
 
 /* POST는 text/plain 으로 보내 CORS preflight 를 피합니다. */
+function sheetFetch(url, opts, timeoutMs) {
+  opts = opts || {};
+  if (typeof AbortController === 'undefined') return fetch(url, opts);
+  const ctrl = new AbortController();
+  const timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs || 60000);
+  opts.signal = ctrl.signal;
+  return fetch(url, opts).then(function (res) {
+    clearTimeout(timer);
+    return res;
+  }, function (err) {
+    clearTimeout(timer);
+    throw err;
+  });
+}
+
 function sheetPost(url, payload) {
-  return fetch(url, {
+  return sheetFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify(payload),
     redirect: 'follow',
     cache: 'no-store'
-  }).then(function (res) {
+  }, 60000).then(function (res) {
     return res.text().then(function (text) {
       let data = null;
       try { data = JSON.parse(text); } catch (e) { data = null; }
@@ -239,12 +254,12 @@ function sendSheetBackup(opts) {
   }).catch(function (firstErr) {
     // 응답을 읽지 못했을 때(CORS 등)에도 시트에는 저장됐을 수 있습니다.
     // no-cors 로 한 번 더 보낸 뒤 ping 으로 실제 저장 여부를 확인합니다.
-    return fetch(url, {
+    return sheetFetch(url, {
       method: 'POST',
       mode: 'no-cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload)
-    }).then(function () {
+    }, 20000).then(function () {
       return sheetJsonp(url, { action: 'ping', secret: cfg.secret || '' }, 15000);
     }).then(function (info) {
       if (info && info.ok === true && String(info.lastBackupAt || '') === savedAt) {
@@ -310,7 +325,7 @@ function renderData() {
           }).join('') + '</div>' +
           '<div class="divider"></div>' +
           '<p class="muted-text">마지막 저장: <b>' + lastSaved + '</b> · 저장 용량 약 ' + dataSizeText() + '</p>' +
-          '<p class="muted-text" style="margin-top:4px">브라우저 기록이나 앱 데이터를 지우면 저장된 자료도 함께 사라집니다. 중요한 자료는 JSON으로 백업해 두세요.</p>' +
+          '<p class="muted-text" style="margin-top:4px">브라우저 기록이나 앱 데이터를 지우면 저장된 자료도 함께 사라집니다. 중요한 자료는 JSON 또는 구글 시트로 백업해 두세요.</p>' +
         '</div>' +
       '</section>' +
 
@@ -403,7 +418,7 @@ function renderData() {
         '<div class="data-body">' +
           '<p class="muted-text">• <b>고객관리 → 빠른 고객 조회</b>에 이름이나 번호 뒷자리를 입력하면 성향·최근 단말기·진행 중 업무가 한 번에 보입니다.</p>' +
           '<p class="muted-text">• 홈 화면에 추가하면 앱처럼 열 수 있습니다. (브라우저 메뉴 → ‘홈 화면에 추가’)</p>' +
-          '<p class="muted-text">• 같은 주소라도 <b>기기·브라우저마다 자료가 따로</b> 저장됩니다. 폰과 PC를 함께 쓰려면 JSON 백업으로 옮겨 주세요.</p>' +
+          '<p class="muted-text">• 같은 주소라도 <b>기기·브라우저마다 자료가 따로</b> 저장됩니다. 폰과 PC를 함께 쓰려면 JSON 백업이나 구글 시트 복원으로 옮겨 주세요.</p>' +
           '<p class="muted-text">• 여러 사람이 같은 자료를 함께 보려면 인터넷 저장소(Firebase 등) 연결이 필요합니다. 지금 버전은 내 기기 전용입니다.</p>' +
         '</div>' +
       '</section>' +
