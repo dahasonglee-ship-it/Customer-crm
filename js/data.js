@@ -578,7 +578,7 @@ function renderData() {
           }).join('') + '</div>' +
           '<div class="divider"></div>' +
           '<p class="muted-text">마지막 저장: <b>' + lastSaved + '</b> · 저장 용량 약 ' + dataSizeText() + '</p>' +
-          '<p class="muted-text" style="margin-top:4px">브라우저 기록이나 앱 데이터를 지우면 저장된 자료도 함께 사라집니다. 중요한 자료는 JSON 또는 구글 시트로 백업해 두세요.</p>' +
+          '<p class="muted-text" style="margin-top:4px">브라우저 기록이나 앱 데이터를 지우면 이 기기의 자료는 사라집니다. 공용 모드에서는 시트에서 다시 받아 오고, JSON 백업도 함께 써 두세요.</p>' +
         '</div>' +
       '</section>' +
 
