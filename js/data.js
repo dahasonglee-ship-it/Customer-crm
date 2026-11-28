@@ -525,6 +525,95 @@ function applySharedData(res, opts) {
   }
 }
 
+/* 공용 모드를 켜는 첫 순간: 이 기기와 시트에 자료가 둘 다 있으면 어느 쪽을 기준으로 할지 물어봅니다. */
+function startSharedMode() {
+  const cfg = sheetSettings();
+  const url = normalizeSheetUrl(cfg.url);
+  if (!url) return Promise.resolve(false);
+  const localCount = (DB && Array.isArray(DB.customers))
+    ? DB.customers.filter(function (c) { return c.demo !== true; }).length : 0;
+
+  // 직원이 처음 설정할 때(예시 데이터만 있음) → 시트 자료를 그대로 받습니다.
+  if (localCount === 0) {
+    saveSheetSettings({ shared: true, auto: true });
+    refreshSheetUi();
+    return pullShared({});
+  }
+
+  toast('시트 상태를 확인하는 중…');
+  return sheetJsonp(url, { action: 'meta', secret: cfg.secret || '' }, 20000).then(function (info) {
+    if (!info || info.ok !== true) {
+      throw new Error((info && info.error) ? String(info.error) : '시트 상태를 확인하지 못했습니다.');
+    }
+    const sheetCount = Number(info.customerCount || 0);
+    if (!sheetCount) {
+      // 시트에 아직 자료가 없으면 이 기기 자료를 올립니다.
+      saveSheetSettings({ shared: true, auto: true });
+      refreshSheetUi();
+      sendSheetBackup({ manual: true });
+      return true;
+    }
+    // 둘 다 자료가 있음 → 사용자가 고르게 합니다. (공용 모드는 선택 전까지 꾸둡니다)
+    saveSheetSettings({ shared: false });
+    refreshSheetUi();
+    if (typeof renderRoute === 'function') renderRoute();
+    openSharedMergeModal(info, localCount, sheetCount);
+    return false;
+  }).catch(function (err) {
+    // 시트 상태를 알 수 없을 때: 이 기기 자료를 잃지 않도록 로컬 자료를 올립니다.
+    const msg = err && err.message ? err.message : String(err || '');
+    if (/보안 키/.test(msg)) {
+      saveSheetSettings({ shared: false });
+      refreshSheetUi();
+      toast('공유 자료를 켜지 못했습니다: ' + msg, 'error');
+      return false;
+    }
+    saveSheetSettings({ shared: true, auto: true });
+    refreshSheetUi();
+    toast('시트 상태를 확인하지 못해 이 기기 자료를 먼저 시트로 보냅니다.', 'ok');
+    sendSheetBackup({ manual: true });
+    return true;
+  });
+}
+
+function openSharedMergeModal(info, localCount, sheetCount) {
+  const sheetAt = info.savedAt || info.lastBackupAt;
+  const html = '' +
+    '<div class="modal-head"><div style="flex:1"><h3>공용 자료를 시작합니다</h3>' +
+      '<p>이 기기와 구글 시트에 모두 자료가 있습니다. 어느 자료를 기준으로 할까요?</p></div>' +
+      '<button type="button" class="modal-close" data-close aria-label="닫기">✕</button></div>' +
+    '<div class="modal-body"><div class="stack" style="gap:10px">' +
+      '<div class="merge-option"><strong>이 기기 화면의 자료</strong>' +
+        '<span>고객 ' + localCount + '명 · 지금 이 앱에 입력된 자료</span>' +
+        '<button class="btn primary small" data-action="shared-push-first">이 기기 자료를 시트로 올리기</button>' +
+        '<span class="muted-text">관보님이 처음 준비할 때 · 직원들은 이 자료를 보게 되며, 시트에 있던 기존 내용은 이 자료로 바뀝니다.</span></div>' +
+      '<div class="merge-option"><strong>구글 시트의 자료</strong>' +
+        '<span>고객 ' + sheetCount + '명' + (info.savedBy ? ' · 마지막 저장 ' + esc(info.savedBy) : '') + (sheetAt ? ' (' + esc(sheetWhen(String(sheetAt))) + ')' : '') + '</span>' +
+        '<button class="btn small" data-action="shared-pull-first">시트 자료 불러오기</button>' +
+        '<span class="muted-text">직원·새 기기에서 설정할 때 · 이 기기 화면의 자료는 시트 자료로 바뀍니다.</span></div>' +
+    '</div>' +
+    '<p class="muted-text" style="margin-top:12px">잘 모르겠으면 <b>시트 자료 불러오기</b>를 누르세요. 직원들이 함께 보는 자료가 그대로 열립니다.</p></div>' +
+    '<div class="modal-foot"><span class="muted-text left">공용 모드는 아직 꺼져 있습니다.</span>' +
+      '<button type="button" class="btn ghost" data-close>나중에</button></div>';
+  openModal(html, { focus: false });
+}
+
+ACTIONS['shared-pull-first'] = function () {
+  closeModal();
+  saveSheetSettings({ shared: true, auto: true });
+  refreshSheetUi();
+  toast('시트의 공용 자료를 이 기기로 불러옵니다.', 'ok');
+  pullShared({ manual: true, force: true });
+};
+
+ACTIONS['shared-push-first'] = function () {
+  closeModal();
+  saveSheetSettings({ shared: true, auto: true });
+  refreshSheetUi();
+  if (typeof renderRoute === 'function') renderRoute();
+  sendSheetBackup({ manual: true });
+};
+
 /* 앱을 열 때 공용 모드이면 최신 자료를 먼저 맞춥니다. */
 function sharedBootSync() {
   const cfg = sheetSettings();
@@ -895,15 +984,11 @@ CHANGES['sheet-shared'] = function (el) {
       el.checked = false;
       return;
     }
-    saveSheetSettings({ url: url, secret: secret, savedBy: savedBy, shared: true, auto: true });
-    refreshSheetUi();
-    if (typeof renderRoute === 'function') renderRoute();
+    saveSheetSettings({ url: url, secret: secret, savedBy: savedBy, auto: true });
     if (!secret) {
-      toast('공용 자료를 켰습니다. 다만 보안 키가 비어 있습니다. 고객 전화번호를 보호하려면 보안 키를 꼭 넣어 주세요.', 'error');
-    } else {
-      toast('공용 자료를 켰습니다. 시트의 최신 자료를 불러옵니다.', 'ok');
+      toast('공용 자료를 준비합니다. 다만 보안 키가 비어 있습니다. 고객 전화번호를 보호하려면 보안 키를 꼭 넣어 주세요.', 'error');
     }
-    pullShared({});
+    startSharedMode();
   } else {
     saveSheetSettings({ url: url, secret: secret, savedBy: savedBy, shared: false });
     refreshSheetUi();

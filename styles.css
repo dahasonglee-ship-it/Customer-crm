@@ -1135,6 +1135,20 @@ body:not(.shared-mode) .shared-only { display: none; }
 }
 .inline-warning b { color: #5d3800; }
 
+.merge-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.merge-option strong { font-size: 13px; font-weight: 800; }
+.merge-option span { font-size: 12px; color: var(--muted); }
+.merge-option .btn { margin-top: 2px; }
+
 .install-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 10px 0 4px; }
 .install-steps > div { padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--surface-2); }
 .install-steps strong { display: block; font-size: 12.8px; font-weight: 700; margin-bottom: 2px; }
