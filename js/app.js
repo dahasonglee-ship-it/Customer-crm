@@ -70,6 +70,19 @@ function updateChrome(route) {
   const demo = document.getElementById('demo-banner');
   if (demo) demo.hidden = !DB.demoMode;
 
+  // 공용 자료를 아직 설정하지 않았을 때는 첫 화면에 준비 안내를 보여 줍니다. (설정 화면에서는 카드 안내로 대신)
+  const setupBanner = document.getElementById('shared-setup-banner');
+  if (setupBanner) {
+    let needSetup = false;
+    try {
+      if (typeof sheetSettings === 'function') {
+        const cfg = sheetSettings();
+        needSetup = !cfg.url && !cfg.shared;
+      }
+    } catch (e) { needSetup = false; }
+    setupBanner.hidden = !needSetup || route === 'data';
+  }
+
   const opsBadge = document.getElementById('nav-ops-count');
   if (opsBadge) {
     opsBadge.hidden = pending === 0;
@@ -204,6 +217,35 @@ function checkAlertPopup() {
   openAlertModal(time);
 }
 
+/* ------------------------------- 앱 설치(PWA) ------------------------------- */
+let swRefreshing = false;
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      // 새 버전이 적용될 때만 한 번 새로 고칩니다. (첫 설치에는 해당 없음)
+      if (swRefreshing || !navigator.serviceWorker.controller) return;
+      swRefreshing = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      // 대기 중인 새 버전은 바로 적용되게 합니다. (옛 화면이 계속 뜨는 일 방지)
+      if (reg.waiting && navigator.serviceWorker.controller) reg.waiting.postMessage('SKIP_WAITING');
+      reg.addEventListener('updatefound', function () {
+        const next = reg.installing;
+        if (!next) return;
+        next.addEventListener('statechange', function () {
+          if (next.state === 'installed' && navigator.serviceWorker.controller) next.postMessage('SKIP_WAITING');
+        });
+      });
+      setInterval(function () { try { reg.update(); } catch (e) {} }, 60 * 60 * 1000);
+    }).catch(function (err) {
+      console.warn('서비스 워커 등록 실패', err);
+    });
+  });
+}
+
 /* ---------------------------------- 시작 ---------------------------------- */
 function boot() {
   loadDB();
@@ -275,6 +317,14 @@ function boot() {
     try { history.replaceState(null, '', '#/dashboard'); } catch (e) {}
   }
   renderRoute();
+
+  // 공용 자료 모드이면 시트의 최신 자료를 먼저 맞춤니다.
+  if (typeof sharedBootSync === 'function') {
+    setTimeout(function () {
+      try { sharedBootSync(); } catch (e) { console.warn('공용 자료 동기화 실패', e); }
+    }, 60);
+  }
+  registerServiceWorker();
 
   setTimeout(function () { updateAlertBadge(); checkAlertPopup(); }, 1200);
   setInterval(function () { updateAlertBadge(); checkAlertPopup(); }, 30000);

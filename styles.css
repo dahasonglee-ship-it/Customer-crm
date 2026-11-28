@@ -316,6 +316,25 @@ svg { width: 20px; height: 20px; flex: none; }
 .demo-banner strong { display: block; font-size: 13px; color: var(--ink); }
 .demo-banner span { font-size: 12px; color: var(--muted); }
 
+/* 첫 방문 안내 — 공용 자료 설정 전 */
+.setup-banner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 13px 18px;
+  margin-bottom: 14px;
+  border-radius: var(--radius);
+  background: linear-gradient(100deg, #eaf1ff, #f3f7ff);
+  border: 1px solid var(--brand-line);
+  color: var(--ink-2);
+}
+.setup-banner strong { display: block; font-size: 13px; color: var(--brand-700); }
+.setup-banner span { font-size: 12px; color: var(--muted); }
+.setup-banner span b { color: var(--ink-2); }
+.setup-banner[hidden] { display: none; }
+
 /* =============================== 공통 =============================== */
 .page-head {
   display: flex;
@@ -1077,6 +1096,58 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .sheet-help li { font-size: 11.8px; color: var(--muted); line-height: 1.65; margin-bottom: 4px; }
 .sheet-help li b { color: var(--ink-2); }
 
+/* ---------------------- 공용 자료 모드 · 앱 설치 안내 ---------------------- */
+body:not(.shared-mode) .shared-only { display: none; }
+
+.shared-refresh-btn { color: var(--brand-700); border-color: var(--brand-line); background: var(--brand-soft); }
+.shared-refresh-btn[hidden] { display: none; }
+.shared-refresh-btn:disabled { opacity: .55; }
+
+.sheet-indicator.shared { color: var(--brand-700); background: var(--brand-soft); border-color: var(--brand-line); font-weight: 700; }
+.sheet-indicator.shared.ok { color: var(--ok); background: var(--ok-bg); border-color: #cdeee1; }
+
+.setup-callout {
+  margin-bottom: 16px;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--brand-line);
+  background: linear-gradient(180deg, #f3f7ff, #eaf0ff);
+  box-shadow: var(--shadow-sm);
+}
+.setup-callout strong { display: block; font-size: 14.5px; font-weight: 800; letter-spacing: -.01em; color: var(--brand-700); }
+.setup-callout p { margin-top: 4px; font-size: 12.5px; color: var(--ink-2); line-height: 1.6; }
+.setup-callout ol { margin: 8px 0 0 18px; padding: 0; }
+.setup-callout li { font-size: 12.3px; color: var(--ink-2); line-height: 1.65; margin-bottom: 3px; }
+.setup-callout code { font-size: 11.5px; padding: 1px 5px; border-radius: 5px; background: #fff; border: 1px solid var(--brand-line); }
+.setup-hint { display: block; margin-top: 8px; font-size: 11.8px; color: var(--muted); }
+
+.shared-status { line-height: 1.7; }
+.shared-status b { color: var(--ink-2); }
+.inline-warning {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--warn-bg);
+  border: 1px solid #f3d7a5;
+  color: #7a4a00;
+  font-size: 11.8px;
+  line-height: 1.6;
+}
+.inline-warning b { color: #5d3800; }
+
+.install-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 10px 0 4px; }
+.install-steps > div { padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--surface-2); }
+.install-steps strong { display: block; font-size: 12.8px; font-weight: 700; margin-bottom: 2px; }
+.install-steps ol { margin: 6px 0 0 17px; padding: 0; }
+.install-steps li { font-size: 12px; color: var(--ink-2); line-height: 1.6; margin-bottom: 3px; }
+.install-steps li b { color: var(--ink); }
+
+@media (max-width: 720px) {
+  .install-steps { grid-template-columns: 1fr; }
+  .settings-row .sr-body span { display: block; }
+  .setup-callout { padding: 14px; }
+}
+
 /* =============================== 모달 =============================== */
 .bottom-nav { display: none; }
 
@@ -1393,15 +1464,15 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
   .quick-head h3 { font-size: 16px; }
   .search-box { height: 48px; padding: 0 12px; }
   .search-box input { font-size: 15px; }
-  .demo-banner { padding: 12px; }
-  .demo-banner .btn { width: 100%; }
+  .demo-banner, .setup-banner { padding: 12px; }
+  .demo-banner .btn, .setup-banner .btn { width: 100%; }
   .stat-grid { grid-template-columns: 1fr 1fr; }
   .stat-ico { display: none; }
   .filter-chips .chip { height: 28px; font-size: 11.5px; padding: 0 9px; }
 }
 
 @media print {
-  .sidebar, .topbar, .bottom-nav, .app-footer, .demo-banner { display: none !important; }
+  .sidebar, .topbar, .bottom-nav, .app-footer, .demo-banner, .setup-banner { display: none !important; }
   .app { display: block; }
   .content { padding: 0; max-width: none; }
   .card { break-inside: avoid; }

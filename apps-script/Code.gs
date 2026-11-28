@@ -17,9 +17,17 @@
  *  동작
  *   · POST  : CRM 앱이 보낸 전체 JSON 을 받아 8개 표 탭을 최신 내용으로 다시 쓰고,
  *             원본JSON 탭에 전체 JSON 을 저장합니다. (복원용)
+ *             공용정보 탭에 마지막 저장 시각·저장자·버전을 남깁니다.
  *   · GET   : ?action=restore → 원본JSON 의 가장 최근 JSON 을 돌려줍니다.
+ *             ?action=meta    → 마지막 저장 시각·저장자·버전·건수(가벼운 확인용)
  *             ?action=ping    → 연결 확인(시트 목록·마지막 백업 시각)
  *             callback=함수명 을 붙이면 JSONP 로도 응답합니다.
+ *
+ *  여러 직원이 같은 자료를 보는 '공용 모드'
+ *   · 앱이 시작할 때 GET restore 로 최신 자료를 받아 화면에 반영합니다.
+ *   · 고친 내용은 기존 자동 백업(1.5초 뒤 POST)으로 그대로 시트에 저장됩니다.
+ *   · 동시에 고치면 마지막에 저장한 사람의 내용이 남습니다(마지막 저장이 이김).
+ *     앱이 보낸 baseVersion 보다 시트 버전이 크면 응답에 conflict:true 를 담아 알려 줍니다.
  * ============================================================================
  */
 
@@ -51,10 +59,15 @@ var SHEETS = {
   '상담이력': ['ID', '고객ID', '고객명', '상담일', '채널', '내용', '다음조치'],
   '방문예약': ['ID', '고객ID', '고객명', '예약일', '시간', '목적', '상태', '메모'],
   '달력일정': ['ID', '날짜', '시간', '제목', '구분', '고객명', '메모'],
-  '원본JSON': ['저장시각', '매장명', 'JSON']
+  '원본JSON': ['저장시각', '매장명', 'JSON'],
+  '공용정보': ['항목', '값']
 };
 
-var SHEET_ORDER = ['고객', '개통', '변경대납', '악세사리', '제휴중고폰', '상담이력', '방문예약', '달력일정', '원본JSON'];
+var SHEET_ORDER = ['고객', '개통', '변경대납', '악세사리', '제휴중고폰', '상담이력', '방문예약', '달력일정', '원본JSON', '공용정보'];
+
+/* 여러 직원이 함께 쓰는 '공용 자료' 모드에서 마지막 저장 정보를 담는 탭 */
+var META_SHEET = '공용정보';
+var META_KEYS = ['savedAt', 'savedBy', 'version', 'storeName'];
 
 // 처음 표를 만들 때만 적용하는 열 너비(픽셀). 긴 글 열만 넓게 잡습니다.
 var COLUMN_WIDTHS = {
@@ -84,15 +97,8 @@ function doPost(e) {
     }
     var savedAt = String(body.savedAt || new Date().toISOString());
     var storeName = String(body.storeName || db.storeName || '내 매장');
-    var result = writeBackup_(db, savedAt, storeName);
-    return jsonOut_({
-      ok: true,
-      savedAt: savedAt,
-      storeName: storeName,
-      counts: result.counts,
-      spreadsheetUrl: result.url,
-      message: '백업 완료'
-    });
+    var savedBy = String(body.savedBy || '').slice(0, 30);
+    return jsonOut_(saveDb_(db, savedAt, storeName, savedBy, body.baseVersion));
   } catch (err) {
     return jsonOut_({ ok: false, error: errText_(err) });
   }
@@ -107,6 +113,7 @@ function doGet(e) {
     } else {
       var action = String(param_(e, 'action') || 'ping').toLowerCase();
       if (action === 'restore' || action === 'load') out = restore_();
+      else if (action === 'meta') out = metaInfo_();
       else if (action === 'backup') out = runBackupRequest_(e);
       else out = ping_();
     }
@@ -114,6 +121,42 @@ function doGet(e) {
     out = { ok: false, error: errText_(err) };
   }
   return jsonOut_(out, callback);
+}
+
+/*
+ * 저장 한 번의 공통 처리. 마지막 저장이 이기는 단순 정책입니다.
+ * body.baseVersion 을 보내면 그 뒤에 다른 직원이 저장했는지(conflict)를 응답에 담아 알려 줍니다.
+ * (충돌이어도 저장은 그대로 하고, 앱이 화면에 안내만 합니다.)
+ */
+function saveDb_(db, savedAt, storeName, savedBy, baseVersion) {
+  var before = readMeta_();
+  var prevVersion = Number(before.version || 0) || 0;
+  var conflict = false;
+  if (baseVersion !== undefined && baseVersion !== null && baseVersion !== '') {
+    var base = Number(baseVersion);
+    if (!isNaN(base) && prevVersion > base) conflict = true;
+  }
+
+  var result = writeBackup_(db, savedAt, storeName);
+  var version = prevVersion + 1;
+  writeMeta_({ savedAt: savedAt, savedBy: savedBy, version: version, storeName: storeName });
+
+  return {
+    ok: true,
+    savedAt: savedAt,
+    version: version,
+    savedBy: savedBy,
+    prevVersion: prevVersion,
+    conflict: conflict,
+    previousSavedBy: conflict ? String(before.savedBy || '') : '',
+    previousSavedAt: conflict ? String(before.savedAt || '') : '',
+    storeName: storeName,
+    counts: result.counts,
+    spreadsheetUrl: result.url,
+    message: conflict
+      ? '저장했습니다. 그 사이 다른 직원이 저장한 내용이 있어 [새로고침]으로 최신 내용을 확인해 주세요.'
+      : '저장 완료'
+  };
 }
 
 /* 시트 편집기에서 직접 실행해 연결을 확인할 때 사용 */
@@ -363,11 +406,50 @@ function restore_() {
   if (!db || !isArray_(db.customers)) {
     return { ok: false, error: '저장된 백업에 고객 목록이 없습니다.' };
   }
+  var meta = readMeta_();
   return {
     ok: true,
     savedAt: latest,
+    savedBy: String(meta.savedBy || ''),
+    version: Number(meta.version || 0) || 0,
     storeName: String(values.filter(function (r) { return String(r[0] || '') === latest; })[0][1] || db.storeName || ''),
     data: db
+  };
+}
+
+/* 공용 자료 모드에서 '마지막 저장이 언제·누구에 의해 있었는지'만 가볍게 확인 */
+function metaInfo_() {
+  var ss = openSS_();
+  var meta = readMeta_();
+  var counts = {};
+  ['고객', '개통', '변경대납', '악세사리', '제휴중고폰', '상담이력', '방문예약', '달력일정'].forEach(function (name) {
+    var sh = ss.getSheetByName(name);
+    counts[name] = sh ? Math.max(0, sh.getLastRow() - 1) : 0;
+  });
+  var savedAt = String(meta.savedAt || '');
+  if (!savedAt) {
+    var snap = ss.getSheetByName('원본JSON');
+    if (snap && snap.getLastRow() > 1) {
+      snap.getRange(2, 1, snap.getLastRow() - 1, 1).getValues().forEach(function (r) {
+        var t = String(r[0] || '');
+        if (t > savedAt) savedAt = t;
+      });
+    }
+  }
+  return {
+    ok: true,
+    app: 'Customer-crm 공용 자료',
+    savedAt: savedAt || '',
+    lastBackupAt: savedAt || null,
+    savedBy: String(meta.savedBy || ''),
+    version: Number(meta.version || 0) || 0,
+    storeName: String(meta.storeName || ''),
+    counts: counts,
+    customerCount: counts['고객'] || 0,
+    sheetTitle: ss.getName(),
+    spreadsheetUrl: ss.getUrl(),
+    secretRequired: !!CONFIG.BACKUP_SECRET,
+    time: new Date().toISOString()
   };
 }
 
@@ -383,6 +465,7 @@ function ping_() {
       if (t > last) last = t;
     });
   }
+  var meta = readMeta_();
   return {
     ok: true,
     app: 'Customer-crm 백업',
@@ -390,6 +473,8 @@ function ping_() {
     sheetTitle: ss.getName(),
     spreadsheetUrl: ss.getUrl(),
     lastBackupAt: last || null,
+    savedBy: String(meta.savedBy || ''),
+    sharedVersion: Number(meta.version || 0) || 0,
     secretRequired: !!CONFIG.BACKUP_SECRET,
     time: new Date().toISOString()
   };
@@ -402,8 +487,36 @@ function runBackupRequest_(e) {
   var db = JSON.parse(raw);
   if (!db || !isArray_(db.customers)) return { ok: false, error: '백업 데이터 형식이 올바르지 않습니다.' };
   var savedAt = String(param_(e, 'savedAt') || new Date().toISOString());
-  var result = writeBackup_(db, savedAt, String(param_(e, 'storeName') || db.storeName || '내 매장'));
-  return { ok: true, savedAt: savedAt, counts: result.counts, spreadsheetUrl: result.url };
+  var storeName = String(param_(e, 'storeName') || db.storeName || '내 매장');
+  return saveDb_(db, savedAt, storeName, String(param_(e, 'savedBy') || '').slice(0, 30), param_(e, 'baseVersion'));
+}
+
+/* ---------------------------------------------------------------------------
+ *  공용 정보 탭 (마지막 저장 시각·저장자·버전)
+ * ------------------------------------------------------------------------- */
+function readMeta_() {
+  var ss = openSS_();
+  var sheet = ensureSheet_(ss, META_SHEET);
+  var out = { savedAt: '', savedBy: '', version: 0, storeName: '' };
+  var last = sheet.getLastRow();
+  if (last < 2) return out;
+  var rows = sheet.getRange(2, 1, last - 1, 2).getValues();
+  for (var i = 0; i < rows.length; i++) {
+    var key = String(rows[i][0] || '');
+    if (!key || META_KEYS.indexOf(key) === -1) continue;
+    if (key === 'version') out.version = Number(rows[i][1]) || 0;
+    else out[key] = String(rows[i][1] == null ? '' : rows[i][1]);
+  }
+  return out;
+}
+
+function writeMeta_(meta) {
+  var ss = openSS_();
+  var sheet = ensureSheet_(ss, META_SHEET);
+  var values = META_KEYS.map(function (k) { return [k, meta[k] == null ? '' : meta[k]]; });
+  var need = values.length + 1;
+  if (sheet.getMaxRows() < need) sheet.insertRowsAfter(sheet.getMaxRows(), need - sheet.getMaxRows());
+  sheet.getRange(2, 1, values.length, 2).setValues(values);
 }
 
 /* ---------------------------------------------------------------------------
