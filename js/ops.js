@@ -761,8 +761,14 @@ function planSuggestBind(form) {
   form.querySelectorAll('[data-plan-input]').forEach(function (inp) {
     const field = inp.dataset.planInput === 'next' ? 'next' : 'main';
     const box = form.querySelector('[data-plan-suggest="' + field + '"]');
-    // 목록을 누를 때 입력칸이 먼저 blur 되어 목록이 사라지지 않게 합니다.
-    if (box) box.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    // 목록 항목은 mousedown 순간에 바로 선택합니다. (입력칸 focus/blur 로 목록이 다시 그려져도 선택이 빠지지 않음)
+    if (box) {
+      box.addEventListener('mousedown', function (e) {
+        e.preventDefault();
+        const btn = e.target.closest('.plan-option');
+        if (btn) planPickOption(btn, form);
+      });
+    }
     inp.addEventListener('focus', function () { planSuggestRender(form, field); });
     inp.addEventListener('input', function () { planSuggestRender(form, field); });
     inp.addEventListener('keydown', function (e) { if (e.key === 'Escape' && box) box.hidden = true; });
@@ -1418,8 +1424,7 @@ ACTIONS['act-save-customer'] = function (el) {
   toast(rec.name + ' 고객을 등록하고 이 개통 건의 고객으로 선택했습니다.', 'ok');
 };
 
-ACTIONS['act-plan-pick'] = function (el) {
-  const form = el.closest('form[data-form="ops-save"]');
+function planPickOption(el, form) {
   if (!form) return;
   const field = el.dataset.field === 'next' ? 'next' : 'main';
   const name = el.dataset.plan || '';
@@ -1442,6 +1447,11 @@ ACTIONS['act-plan-pick'] = function (el) {
   actApplyPoints(form, false);
   if (form.dataset.policyAuto !== 'manual') actAutoPolicies(form, false);
   actRefresh(form, true);
+}
+ACTIONS['act-plan-pick'] = function (el) {
+  const form = el.closest('form[data-form="ops-save"]');
+  if (!form) return;
+  planPickOption(el, form);
 };
 
 ACTIONS['act-recalc-points'] = function (el) {
