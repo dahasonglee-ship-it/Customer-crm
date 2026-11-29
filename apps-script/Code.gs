@@ -56,11 +56,13 @@ var SHEETS = {
   '개통': [
     'ID', '구분', '고객ID', '고객명', '단말기/상품', '요금제', '번호', '개통일', '상태', '메모',
     '모델명', '펫네임', '가입유형', '요금제구간', '출고가', '공통지원금', '추가지원금', '고객결제',
-    '할부금매장추가지원', '할부원금', '유심비', '추가대납', '리베합계', '세금', '세전마진', '총마진', '판매자', '점수', '정책'
+    '할부금매장추가지원', '할부원금', '유심비', '추가대납', '리베합계', '세금', '세전마진', '총마진', '판매자', '점수', '정책',
+    '요금제유지/변경', '요금제기준일', '요금제변경가능일', '대납송금구분', '대납송금금액',
+    '연동중고폰모델', '연동중고폰매입', '연동중고폰매출', '연동중고폰차액', '기본점수', '가점', '개통마진(세후)', '합산총마진', '개통유형'
   ],
   '변경대납': ['ID', '구분', '고객ID', '고객명', '제목', '금액', '예정일', '상태', '완료일', '메모'],
   '악세사리': ['ID', '고객ID', '고객명', '품목', '금액', '주문일', '상태', '메모'],
-  '제휴중고폰': ['ID', '구분', '고객ID', '고객명', '제목', '기준일', '매입단가', '정산방식', '수납·송금금액', '상태', '메모'],
+  '제휴중고폰': ['ID', '구분', '고객ID', '고객명', '제목', '기준일', '매입단가', '정산방식', '수납·송금금액', '상태', '메모', '연동개통ID'],
   '상담이력': ['ID', '고객ID', '고객명', '상담일', '채널', '내용', '다음조치'],
   '방문예약': ['ID', '고객ID', '고객명', '예약일', '시간', '목적', '상태', '메모'],
   '달력일정': ['ID', '날짜', '시간', '제목', '구분', '고객명', '메모'],
@@ -79,7 +81,7 @@ var META_KEYS = ['savedAt', 'savedBy', 'version', 'storeName'];
 // 처음 표를 만들 때만 적용하는 열 너비(픽셀). 긴 글 열만 넓게 잡습니다.
 var COLUMN_WIDTHS = {
   '고객': { base: 115, wide: { 7: 340, 8: 210 } },
-  '개통': { base: 105, wide: { 5: 190, 10: 200, 29: 220 } },
+  '개통': { base: 105, wide: { 5: 190, 10: 200, 29: 220, 35: 170 } },
   '변경대납': { base: 110, wide: { 5: 230, 10: 240 } },
   '악세사리': { base: 110, wide: { 4: 230, 8: 220 } },
   '제휴중고폰': { base: 110, wide: { 5: 240, 10: 220 } },
@@ -237,7 +239,15 @@ function writeBackup_(db, savedAt, storeName) {
         n(a.listPrice), n(a.commonSupport), n(a.extraSupport), n(a.customerPay),
         n(a.storeExtraInstallment), n(a.principal), n(a.usimFee), n(a.extraDaenap),
         n(a.rebateSum), n(a.tax), n(a.marginBeforeTax), n(a.margin), s(a.seller), n(a.score),
-        names.join(' / ')
+        names.join(' / '),
+        a.planKeep === '변경' ? '변경' : '유지', s(a.planBasis),
+        s(a.planChangeDate), s(a.payKind), n(a.payAmount),
+        s(a.usedPhoneModel), n(a.usedPhoneBuy), n(a.usedPhoneSell),
+        n((Number(a.usedPhoneSell) || 0) - (Number(a.usedPhoneBuy) || 0)),
+        n(a.baseScore), n(a.bonusScore),
+        n(a.margin),
+        n((Number(a.margin) || 0) + ((Number(a.usedPhoneSell) || 0) - (Number(a.usedPhoneBuy) || 0))),
+        a.deviceKind === '2nd' ? '2nd Device' : '단말'
       ];
     });
 
@@ -295,7 +305,7 @@ function writeBackup_(db, savedAt, storeName) {
         s(x.id), s(x.kind), s(x.customerId), nameOf(x.customerId),
         s(x.title), s(x.date),
         n(x.buyPrice), s(x.settleMethod), n(x.settleAmount),
-        s(x.status), s(x.memo)
+        s(x.status), s(x.memo), s(x.linkedActivationId)
       ];
     });
 

@@ -108,10 +108,10 @@ function activationSummaryHtml(type) {
   return '<div class="stat-grid">' +
     '<div class="stat-card"><div><span class="stat-label">' + type + ' 개통 건수</span><strong class="stat-value">' + t.count + '<span>건</span></strong>' +
       '<span class="stat-delta">정산 입력 ' + settled + '건</span></div></div>' +
-    '<div class="stat-card"><div><span class="stat-label">점수</span><strong class="stat-value">' + t.score + '<span>점</span></strong>' +
-      '<span class="stat-delta">건당 평균 ' + (t.count ? (Math.round(t.score / t.count * 10) / 10) : 0) + '점</span></div></div>' +
-    '<div class="stat-card"><div><span class="stat-label">총 마진 합계 (세후)</span><strong class="stat-value ' + (t.margin < 0 ? 'neg' : '') + '">' + Number(t.margin).toLocaleString('ko-KR') + '<span>원</span></strong>' +
-      '<span class="stat-delta">세전 ' + Number(t.beforeTax).toLocaleString('ko-KR') + '원</span></div></div>' +
+    '<div class="stat-card"><div><span class="stat-label">점수</span><strong class="stat-value">' + Math.round(t.score * 10) / 10 + '<span>점</span></strong>' +
+      '<span class="stat-delta">기본 ' + Math.round(t.baseScore * 10) / 10 + ' + 가점 ' + Math.round(t.bonusScore * 10) / 10 + ' · 건당 평균 ' + (t.count ? (Math.round(t.score / t.count * 10) / 10) : 0) + '점</span></div></div>' +
+    '<div class="stat-card"><div><span class="stat-label">합산 총 마진 (세후)</span><strong class="stat-value ' + (t.totalMargin < 0 ? 'neg' : '') + '">' + Number(t.totalMargin).toLocaleString('ko-KR') + '<span>원</span></strong>' +
+      '<span class="stat-delta">개통 ' + Number(t.margin).toLocaleString('ko-KR') + '원' + (t.usedDiff ? ' + 중고폰 ' + Number(t.usedDiff).toLocaleString('ko-KR') + '원(비과세)' : '') + '</span></div></div>' +
     '<div class="stat-card"><div><span class="stat-label">세금 합계 (' + taxRatePct() + '%)</span><strong class="stat-value">' + Number(t.tax).toLocaleString('ko-KR') + '<span>원</span></strong>' +
       '<span class="stat-delta">리베 합계 ' + Number(t.rebate).toLocaleString('ko-KR') + '원</span></div></div>' +
     '</div>';
@@ -229,21 +229,34 @@ function opsRows() {
     return list.map(function (a) {
       const s = settleOf(a);
       const settled = hasSettle(a);
+      const u = activationUsedPhone(a);
+      const keep = planChangeInfo(a);
       const jt = a.joinType || '';
+      const total = s.margin + u.diff;
       return '<tr>' +
         '<td class="cell-main" data-label=""><div class="cell-customer"><div class="avatar sm">' + avatarOf(customerName(a.customerId)) + '</div>' +
           '<div><div class="cc-name">' + esc(customerName(a.customerId)) + '</div><div class="muted-text" style="font-size:11px">' + esc(formatPhone((customerById(a.customerId) || {}).phone || '')) + '</div></div></div></td>' +
         '<td data-label="단말기"><strong>' + esc(a.device) + '</strong>' +
-          (a.model ? '<div class="muted-text" style="font-size:11px">' + esc(a.model) + (a.petname ? ' · ' + esc(a.petname) : '') + '</div>' : '') +
+          (a.model && String(a.device || '').indexOf(a.model) === -1 ? '<div class="muted-text" style="font-size:11px">' + esc(a.model) + (a.petname ? ' · ' + esc(a.petname) : '') + '</div>' : '') +
+          (u.has ? '<div class="muted-text" style="font-size:11px">중고폰 ' + esc(u.model || '매입·매출') + '</div>' : '') +
           (jt ? ' <span class="badge ' + (jt === '010' ? 'info' : jt === 'MNP' ? 'violet' : 'warn') + ' no-dot" style="font-size:10px">' + esc(jt) + '</span>' : '') + '</td>' +
         '<td data-label="요금제">' + esc(a.plan || '—') +
-          (a.segment ? '<div class="muted-text" style="font-size:11px">' + segmentLabel(a.segment) + '</div>' : '') + '</td>' +
+          (a.segment ? '<div class="muted-text" style="font-size:11px">' + segmentLabel(a.segment) + '</div>' : '') +
+          (type === '무선'
+            ? (keep.keep === '변경' && keep.date
+              ? '<div style="font-size:11px;color:var(--brand-700);font-weight:600">변경 ' + keep.basis + '일 · ' + fmtDate(keep.date) + '</div>'
+              : '<div class="muted-text" style="font-size:11px">요금제 유지</div>')
+            : '') + '</td>' +
         '<td data-label="개통일" class="nowrap">' + fmtDate(a.date) + '</td>' +
         '<td data-label="할부원금" class="nowrap num">' + (settled ? moneyCell(s.principal) : '<span class="muted-text">—</span>') + '</td>' +
         '<td data-label="리베 합계" class="nowrap num">' + (settled ? moneyCell(s.rebateSum) : '<span class="muted-text">—</span>') + '</td>' +
-        '<td data-label="세금" class="nowrap num">' + (settled ? moneyCell(s.tax) : '<span class="muted-text">—</span>') + '</td>' +
-        '<td data-label="총 마진" class="nowrap num">' + (settled ? moneyCell(s.margin, true) : '<span class="muted-text">—</span>') + '</td>' +
-        '<td data-label="판매자·점수" class="nowrap">' + esc(a.seller || '—') + '<span class="muted-text" style="font-size:11px"> · ' + (Number(a.score) || 0) + '점</span></td>' +
+        '<td data-label="세금" class="nowrap num">' + (settled ? moneyCell(s.tax) : '<span class="muted-text">—</span>') +
+          (s.payKind === '대납' && s.payAmount ? '<div class="muted-text" style="font-size:11px">대납 ' + s.payAmount.toLocaleString('ko-KR') + '</div>' : '') +
+          (s.payKind === '송금' && s.payAmount ? '<div class="muted-text" style="font-size:11px">송금 ' + s.payAmount.toLocaleString('ko-KR') + '</div>' : '') + '</td>' +
+        '<td data-label="총 마진" class="nowrap num">' + (settled ? moneyCell(s.margin, true) : '<span class="muted-text">—</span>') +
+          (u.has && settled ? '<div class="muted-text" style="font-size:11px">중고 ' + (u.diff > 0 ? '+' : '') + u.diff.toLocaleString('ko-KR') + ' · 합산 ' + total.toLocaleString('ko-KR') + '</div>' : '') + '</td>' +
+        '<td data-label="판매자·점수" class="nowrap">' + esc(a.seller || '—') + '<span class="muted-text" style="font-size:11px"> · ' + actTotalScore(a) + '점</span>' +
+          ((a.baseScore != null || a.bonusScore != null) ? '<div class="muted-text" style="font-size:11px">기본 ' + actBaseScore(a) + ' + 가점 ' + actBonusScore(a) + '</div>' : '') + '</td>' +
         '<td data-label="상태">' + statusSelect('activation', a.id, a.status || '개통완료', ['진행중', '개통완료']) + '</td>' +
         '<td class="row-actions-cell" data-label=""><div class="row-actions">' +
           '<button class="icon-mini" data-action="ops-edit" data-kind="activation" data-id="' + a.id + '" title="수정">' + iconEdit() + '</button>' +
@@ -330,7 +343,8 @@ function opsRows() {
       '<td class="cell-main" data-label=""><div class="cell-customer"><div class="avatar sm">' + avatarOf(customerName(c.customerId)) + '</div>' +
         '<div><div class="cc-name">' + esc(customerName(c.customerId)) + '</div><div class="muted-text" style="font-size:11px">' + esc((customerById(c.customerId) || {}).carrier || '') + '</div></div></div></td>' +
       '<td data-label="구분">' + statusBadge(c.kind) + '</td>' +
-      '<td data-label="내용"><strong>' + esc(c.title) + '</strong>' + (c.memo ? '<br><span class="muted-text" style="font-size:11px">' + esc(c.memo) + '</span>' : '') + '</td>' +
+      '<td data-label="내용"><strong>' + esc(c.title) + '</strong>' + (c.memo ? '<br><span class="muted-text" style="font-size:11px">' + esc(c.memo) + '</span>' : '') +
+        (c.linkedActivationId ? '<div class="muted-text" style="font-size:11px"><span class="badge info no-dot">개통 연동</span> ' + esc(((DB.activations.find(function (x) { return x.id === c.linkedActivationId; }) || {}).device) || '') + '</div>' : '') + '</td>' +
       '<td data-label="매입단가" class="nowrap num">' + (used ? moneyCell(usedPhoneBuy(c)) : dash) + '</td>' +
       '<td data-label="정산방식" class="nowrap">' + (used ? settleMethodBadge(usedPhoneMethod(c)) : dash) + '</td>' +
       '<td data-label="수납·송금" class="nowrap num">' + (used ? moneyCell(usedPhoneSettle(c)) : dash) + '</td>' +
@@ -595,11 +609,37 @@ function policySlotHtml(codes, rebates) {
   return '<table class="slot-table"><thead><tr><th class="slot-no">#</th><th>정책</th><th>리베 (원)</th></tr></thead><tbody>' + html + '</tbody></table>';
 }
 
+function deviceOptionsHtml(selectedLabel) {
+  const list = deviceCatalog();
+  const sel = String(selectedLabel || '');
+  if (!list.length) return '<option value="">단가표에 등록된 단말기가 없습니다</option>';
+  return list.map(function (d) {
+    return '<option value="' + esc(d.label) + '"' + (d.label === sel ? ' selected' : '') + '>' + esc(d.label) + '</option>';
+  }).join('');
+}
+
+function deviceDatalistHtml() {
+  const list = deviceCatalog();
+  if (!list.length) return '';
+  return '<datalist id="act-device-list">' + list.map(function (d) {
+    return '<option value="' + esc(d.label) + '"></option>';
+  }).join('') + '</datalist>';
+}
+
 function openActivationForm(rec, type) {
   const a = rec || {};
   const month = App.polMonth || polMonth({});
   const segment = a.segment || planSegment(a.plan) || '';
   const joinType = JOIN_TYPES.indexOf(a.joinType) !== -1 ? a.joinType : '010';
+  const deviceKind = a.deviceKind === '2nd' ? '2nd' : '단말';
+  const planKeep = planKeepOf(a);
+  const planBasis = PLAN_BASE_DAYS.indexOf(Number(a.planBasis)) !== -1 ? Number(a.planBasis) : 124;
+  const changeDate = planKeep === '변경' ? planChangeDate(a.date || todayISO(), planBasis) : '';
+  const devText = String(a.device || deviceLabel(a.petname, a.model) || '');
+  const scoreManual = !!(rec && rec.scoreAuto !== true && (rec.score != null || rec.baseScore != null));
+  const baseScoreVal = rec ? (rec.baseScore != null ? rec.baseScore : (rec.score != null ? rec.score : '')) : '';
+  const bonusScoreVal = rec ? (rec.bonusScore != null ? rec.bonusScore : '') : '';
+  const used = activationUsedPhone(a);
   const rebates = [];
   const codes = [];
   for (let i = 0; i < POLICY_SLOTS; i += 1) {
@@ -609,14 +649,17 @@ function openActivationForm(rec, type) {
   const segmentOpts = '<option value="">구간 자동 (요금제에서 계산)</option>' + SEGMENT_KEYS.map(function (k) {
     return '<option value="' + k + '"' + (k === segment ? ' selected' : '') + '>' + segmentLabel(k) + '</option>';
   }).join('');
+  const payKind = payKindOf(a);
+  const payAmount = amountNum(a.payAmount) || (payKind === '대납' ? amountNum(a.extraDaenap) : 0);
 
   const body = '' +
     '<div class="modal-head"><div style="flex:1"><h3>' + esc(type + ' 개통 ' + (rec ? '수정' : '등록')) + '</h3>' +
-      '<p>' + monthLabel(month) + ' 단가표 · 세율 ' + taxRatePct() + '% 기준으로 마진을 계산합니다.</p></div>' +
+      '<p>' + monthLabel(month) + ' 단가표 · 세율 ' + taxRatePct() + '% 기준으로 마진과 MRA 점수를 계산합니다.</p></div>' +
       '<button type="button" class="modal-close" data-close aria-label="닫기">✕</button></div>' +
     '<form data-form="ops-save" data-kind="activation" data-type="' + esc(type) + '" data-id="' + (rec ? rec.id : '') + '">' +
       '<div class="modal-tabs tabs">' +
         '<button type="button" class="tab active" data-action="act-tab" data-tab="base">기본·단말기</button>' +
+        '<button type="button" class="tab" data-action="act-tab" data-tab="plan">요금제·점수</button>' +
         '<button type="button" class="tab" data-action="act-tab" data-tab="money">금액·정책 <span class="cnt" id="act-slot-count">0</span></button>' +
       '</div>' +
       '<div class="modal-body">' +
@@ -624,21 +667,68 @@ function openActivationForm(rec, type) {
         '<div data-act-panel="base">' +
           '<div class="form-grid">' +
             '<label class="field"><span>고객 <em>*</em></span><select name="customerId" required>' + customerOptions(rec ? rec.customerId : '') + '</select></label>' +
-            field('단말기 / 상품', 'device', a.device, { required: true, placeholder: type === '유선' ? '예) 기가 인터넷 + TV' : '예) 갤럭시 S26' }) +
-            field('모델명', 'model', a.model, { placeholder: '예) SM-S942N', hint: '단가표의 모델명과 같아야 정책 단가가 자동으로 잡힙니다.' }) +
-            field('펫네임', 'petname', a.petname, { placeholder: '예) 갤럭시 S26' }) +
-            field('요금제', 'plan', a.plan, { placeholder: '예) 초이스 110', extra: ' data-live="act"', hint: '요금제에 숫자가 있으면 구간이 자동으로 잡힙니다.' }) +
+            '<label class="field"><span>단말기 빠른 선택 <span class="muted" style="font-weight:500">(정책·단가표)</span></span>' +
+              '<select data-change="act-device-pick" aria-label="단말기 빠른 선택"><option value="">목록에서 선택</option>' + deviceOptionsHtml(devText) + '</select>' +
+              '<span class="hint">고르면 단말기 칸에 ‘펫네임 (모델명)’으로 들어갑니다.</span></label>' +
+            '<label class="field"><span>단말기 / 상품 <em>*</em></span>' +
+              '<input type="text" name="device" value="' + esc(devText) + '" list="act-device-list" data-live="act" autocomplete="off" placeholder="' +
+                esc(type === '유선' ? '예) 기가 인터넷 + TV' : '예) 갤럭시 S25 (SM-S931N)') + '" required>' +
+              '<span class="hint">직접 입력하거나 목록에서 고르세요. 목록은 정책·단가표에 있는 단말기입니다.</span></label>' +
+            '<label class="field"><span>모델명</span>' +
+              '<input type="text" name="model" value="' + esc(a.model || '') + '" data-live="act" placeholder="예) SM-S931N" autocomplete="off">' +
+              '<span class="hint">단말기 이름에서 자동으로 채워집니다.</span></label>' +
+            '<label class="field"><span>펫네임</span><input type="text" name="petname" value="' + esc(a.petname || '') + '" data-live="act" placeholder="예) 갤럭시 S25" autocomplete="off"></label>' +
+            field('번호', 'number', a.number, { placeholder: '010-0000-0000' }) +
+            field('개통일', 'date', a.date || todayISO(), { type: 'date', required: true, extra: ' data-live="act"' }) +
+            selectField('상태', 'status', a.status || '개통완료', ['진행중', '개통완료']) +
+            field('판매자', 'seller', a.seller, { placeholder: '예) 김유진' }) +
+          '</div>' +
+          deviceDatalistHtml() +
+          textareaField('메모', 'memo', a.memo, { rows: 2, placeholder: '사은품·약속 사항, 부가서비스 등' }) +
+        '</div>' +
+
+        '<div data-act-panel="plan" hidden>' +
+          '<p class="section-label">요금제 · 가입 조건</p>' +
+          '<div class="form-grid">' +
+            '<label class="field"><span>요금제</span><input type="text" name="plan" value="' + esc(a.plan || '') + '" data-live="act" placeholder="예) 베이직 30GB" autocomplete="off">' +
+              '<span class="hint">요금제 이름을 고르면 구간이 자동으로 잡힙니다.</span></label>' +
             '<label class="field"><span>요금제 구간</span><select name="segment" data-live="act">' + segmentOpts + '</select></label>' +
             '<label class="field"><span>가입유형</span><select name="joinType" data-live="act">' +
               JOIN_TYPES.map(function (j) { return '<option value="' + j + '"' + (j === joinType ? ' selected' : '') + '>' + j + '</option>'; }).join('') +
             '</select></label>' +
-            field('번호', 'number', a.number, { placeholder: '010-0000-0000' }) +
-            field('개통일', 'date', a.date || todayISO(), { type: 'date', required: true }) +
-            selectField('상태', 'status', a.status || '개통완료', ['진행중', '개통완료']) +
-            field('판매자', 'seller', a.seller, { placeholder: '예) 김유진' }) +
-            field('점수', 'score', a.score == null ? '' : a.score, { placeholder: '예) 8', hint: '무선 기본 점수 + 가점' }) +
+            '<label class="field"><span>개통 유형</span><select name="deviceKind" data-live="act">' +
+              [{ value: '단말', label: '단말 개통' }, { value: '2nd', label: '2nd Device' }].map(function (o) {
+                return '<option value="' + esc(o.value) + '"' + (o.value === deviceKind ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+              }).join('') +
+            '</select><span class="hint">2nd Device 는 010 개통만 0.2점입니다.</span></label>' +
+            '<div class="field"><span>스쿨덤 · Y덤</span>' +
+              '<label class="check-chip' + (a.school ? ' on' : '') + '" style="height:38px;justify-content:center"><input type="checkbox" name="school" value="1" data-live="act"' + (a.school ? ' checked' : '') + '>스쿨덤 · Y덤 고객 (+1점)</label>' +
+              '<span class="hint">37K 이상 요금제에서 +1.0P</span></div>' +
           '</div>' +
-          textareaField('메모', 'memo', a.memo, { rows: 2, placeholder: '사은품·약속 사항, 부가서비스 등' }) +
+          '<p class="section-label">요금제 유지 / 변경</p>' +
+          '<div class="form-grid">' +
+            '<label class="field"><span>유지 여부</span><select name="planKeep" data-live="act">' +
+              PLAN_KEEP_OPTIONS.map(function (k) { return '<option value="' + k + '"' + (k === planKeep ? ' selected' : '') + '>' + k + '</option>'; }).join('') +
+            '</select><span class="hint">변경이면 개통일부터 124일·184일 뒤 변경 가능일을 계산합니다.</span></label>' +
+            '<label class="field" data-plan-basis' + (planKeep === '변경' ? '' : ' hidden') + '><span>변경 기준일</span>' +
+              '<select name="planBasis" data-live="act">' +
+                '<option value="">기준 선택</option>' +
+                PLAN_BASE_DAYS.map(function (d) { return '<option value="' + d + '"' + (d === planBasis ? ' selected' : '') + '>' + d + '일</option>'; }).join('') +
+              '</select><span class="hint">개통일 + 기준일</span></label>' +
+            '<label class="field"><span>변경 가능일</span><span class="calc-value" id="act-change-date">' + (changeDate ? fmtDate(changeDate) + ' (' + fmtDow(changeDate) + ')' : '—') + '</span>' +
+              '<span class="hint">요금제 유지/변경과 기준일로 자동 계산됩니다.</span></label>' +
+          '</div>' +
+          '<p class="section-label">MRA-00-01 무선Point</p>' +
+          '<div class="score-box">' +
+            '<div class="score-head"><strong>예상 점수</strong><span class="score-total"><b id="act-point-preview">–</b></span></div>' +
+            '<div class="score-row">' +
+              '<label>기본 <input type="text" name="baseScore" value="' + esc(baseScoreVal) + '" inputmode="decimal" data-live="act"' + (scoreManual ? ' data-manual="1"' : '') + ' autocomplete="off"></label>' +
+              '<label>가점 <input type="text" name="bonusScore" value="' + esc(bonusScoreVal) + '" inputmode="decimal" data-live="act"' + (scoreManual ? ' data-manual="1"' : '') + ' autocomplete="off"></label>' +
+              '<button type="button" class="btn ghost small" data-action="act-recalc-points">자동점수 다시 계산</button>' +
+            '</div>' +
+            '<p class="hint" id="act-point-detail">요금제·단말기·가입유형을 고르면 자동으로 계산됩니다. 직접 고치면 수기 입력이 우선입니다.</p>' +
+            '<input type="hidden" name="scoreManual" value="' + (scoreManual ? '1' : '') + '">' +
+          '</div>' +
         '</div>' +
 
         '<div data-act-panel="money" hidden>' +
@@ -653,8 +743,20 @@ function openActivationForm(rec, type) {
                 moneyFieldLive('할부금매장추가지원', 'storeExtraInstallment', a.storeExtraInstallment, { placeholder: '0' }) +
                 readOnlyField('할부원금 · 자동계산', 'act-principal', '출고가 − 공통 − 추가 − 고객결제 − 매장추가') +
                 moneyFieldLive('유심비', 'usimFee', a.usimFee, { placeholder: '7,700' }) +
-                moneyFieldLive('추가대납', 'extraDaenap', a.extraDaenap, { placeholder: '0', hint: '대납사유가 있으면 금액만 적습니다.' }) +
-                readOnlyField('세금 · 자동계산', 'act-tax', '리베 합계 − 추가지원금의 ' + taxRatePct() + '%') +
+                '<label class="field"><span>대납 / 송금</span><select name="payKind" data-live="act">' +
+                  PAY_KINDS.map(function (k) { return '<option value="' + k + '"' + (k === payKind ? ' selected' : '') + '>' + (k === '없음' ? '없음 (미대납)' : k) + '</option>'; }).join('') +
+                '</select><span class="hint">대납은 대납금액을 뺀 최초단가에만 세금, 송금은 최초단가 전체에 세금</span></label>' +
+                moneyFieldLive('대납 · 송금 금액', 'payAmount', payAmount, { placeholder: '0' }) +
+                readOnlyField('세금 · 자동계산', 'act-tax', '대납: (최초단가 − 대납) × 세율 · 송금·미대납: 최초단가 × 세율') +
+              '</div>' +
+              '<p class="section-label">중고폰 매입 · 매출 <span class="muted" style="font-weight:500">(차액은 세금 없음)</span></p>' +
+              '<div class="form-grid three">' +
+                '<label class="field"><span>중고폰 모델명</span>' +
+                  '<input type="text" name="usedPhoneModel" value="' + esc(a.usedPhoneModel || '') + '" data-live="act" autocomplete="off" placeholder="예) 아이폰 14 프로 256GB">' +
+                  '<span class="hint">고객과 연결되어 [제휴카드·중고폰]에 자동 등록됩니다.</span></label>' +
+                moneyFieldLive('매입금액', 'usedPhoneBuy', a.usedPhoneBuy, { placeholder: '400,000' }) +
+                moneyFieldLive('매출금액', 'usedPhoneSell', a.usedPhoneSell, { placeholder: '500,000' }) +
+                readOnlyField('중고폰 차액 (비과세)', 'act-used-diff', '매출 − 매입 · 세금 없음') +
               '</div>' +
               '<p class="section-label">정책 · 리베 <span class="muted" style="font-weight:500">(한 건에 정책 8장까지)</span></p>' +
               '<div class="slot-tools">' +
@@ -666,10 +768,13 @@ function openActivationForm(rec, type) {
             '<aside class="settle-aside">' +
               '<div class="calc-box">' +
                 '<p class="section-label">예상 정산</p>' +
-                '<div class="calc-row big"><span>예상 총 마진 (세후)</span><b id="act-margin">0원</b></div>' +
+                '<div class="calc-row big"><span>개통 마진 (세후)</span><b id="act-margin">0원</b></div>' +
                 '<div class="calc-row"><span>세전 마진</span><b id="act-before">0원</b></div>' +
                 '<div class="calc-row"><span>세금 (' + taxRatePct() + '%)</span><b id="act-tax2">0원</b></div>' +
-                '<div class="calc-row"><span>리베 합계</span><b id="act-rebate">0원</b></div>' +
+                '<div class="calc-row"><span>최초단가합계 (리베)</span><b id="act-rebate">0원</b></div>' +
+                '<hr>' +
+                '<div class="calc-row"><span>중고폰 차액 (비과세)</span><b id="act-used-diff2">0원</b></div>' +
+                '<div class="calc-row big"><span>합산 총 마진</span><b id="act-total">0원</b></div>' +
                 '<hr>' +
                 '<ul class="calc-list" id="act-calc-list"></ul>' +
               '</div>' +
@@ -688,23 +793,51 @@ function openActivationForm(rec, type) {
 
   openModal(body, { wide: true, focus: false });
   const form = document.querySelector('#modal form[data-form="ops-save"]');
-  if (form) actRefresh(form, true);
+  if (form) {
+    actApplyPoints(form, false);
+    actRefresh(form, true);
+  }
 }
 
 /* ---- 모달 실시간 계산 ---- */
+function actScoreNum(v) {
+  const n = Number(String(v == null ? '' : v).replace(/[^\d.\-]/g, ''));
+  return isFinite(n) ? Math.round(n * 10) / 10 : 0;
+}
+
 function actFormValues(form) {
   const fd = new FormData(form);
+  const device = String(fd.get('device') || '').trim();
+  const parsed = parseDeviceLabel(device);
+  const model = String(fd.get('model') || '').trim() || parsed.model;
+  const petname = String(fd.get('petname') || '').trim() || parsed.petname;
+  const current = DB.activations.find(function (x) { return x.id === form.dataset.id; }) || {};
   const rec = {
     listPrice: fd.get('listPrice'), commonSupport: fd.get('commonSupport'),
     extraSupport: fd.get('extraSupport'), customerPay: fd.get('customerPay'),
     storeExtraInstallment: fd.get('storeExtraInstallment'), usimFee: fd.get('usimFee'),
-    extraDaenap: fd.get('extraDaenap'), rebates: []
+    payKind: String(fd.get('payKind') || '없음'),
+    payAmount: fd.get('payAmount'),
+    extraDaenap: 0,
+    rebates: []
   };
   for (let i = 0; i < POLICY_SLOTS; i += 1) rec.rebates.push(fd.get('rebate' + i));
+  rec.device = device;
+  rec.model = model;
+  rec.petname = petname;
   rec.plan = String(fd.get('plan') || '');
-  rec.model = String(fd.get('model') || '').trim();
   rec.joinType = String(fd.get('joinType') || '010');
+  rec.deviceKind = String(fd.get('deviceKind') || '단말') === '2nd' ? '2nd' : '단말';
+  rec.school = !!fd.get('school');
+  rec.planKeep = String(fd.get('planKeep') || '유지') === '변경' ? '변경' : '유지';
+  rec.planBasis = String(fd.get('planBasis') || '');
+  rec.date = String(fd.get('date') || '') || current.date || todayISO();
   rec.segment = String(fd.get('segment') || '') || planSegment(rec.plan);
+  rec.usedPhoneModel = String(fd.get('usedPhoneModel') || '').trim();
+  rec.usedPhoneBuy = fd.get('usedPhoneBuy');
+  rec.usedPhoneSell = fd.get('usedPhoneSell');
+  rec.baseScore = fd.get('baseScore');
+  rec.bonusScore = fd.get('bonusScore');
   rec.codes = [];
   for (let i = 0; i < POLICY_SLOTS; i += 1) rec.codes.push(String(fd.get('policy' + i) || ''));
   return rec;
@@ -717,9 +850,56 @@ function moneySpan(el, n) {
   el.className = 'calc-value' + (v < 0 ? ' neg' : (v > 0 ? ' pos' : ''));
 }
 
+/* 자동 점수 계산 값 (수기 입력이 있으면 수기 우선) */
+function actScoreInfo(form, v) {
+  const baseEl = form.querySelector('input[name="baseScore"]');
+  const bonusEl = form.querySelector('input[name="bonusScore"]');
+  const manual = (baseEl && baseEl.dataset.manual === '1') || (bonusEl && bonusEl.dataset.manual === '1');
+  if (manual) {
+    const base = actScoreNum(baseEl ? baseEl.value : '');
+    const bonus = actScoreNum(bonusEl ? bonusEl.value : '');
+    return {
+      manual: true, base: base, bonus: bonus, total: Math.round((base + bonus) * 10) / 10,
+      segment: v.segment, detail: [], summary: '수기 입력 · 기본 ' + base + ' + 가점 ' + bonus + ' = ' + Math.round((base + bonus) * 10) / 10 + '점'
+    };
+  }
+  const p = mraPoints(v);
+  p.manual = false;
+  return p;
+}
+
+function actApplyPoints(form, force) {
+  if (!form) return null;
+  const v = actFormValues(form);
+  const p = mraPoints(v);
+  const baseEl = form.querySelector('input[name="baseScore"]');
+  const bonusEl = form.querySelector('input[name="bonusScore"]');
+  const manualEl = form.querySelector('input[name="scoreManual"]');
+  if (force) {
+    if (baseEl) delete baseEl.dataset.manual;
+    if (bonusEl) delete bonusEl.dataset.manual;
+    if (manualEl) manualEl.value = '';
+  }
+  const manual = (baseEl && baseEl.dataset.manual === '1') || (bonusEl && bonusEl.dataset.manual === '1');
+  if (manual) return p;
+  if (baseEl) baseEl.value = p.segment ? String(p.base) : '';
+  if (bonusEl) bonusEl.value = p.segment ? String(p.bonus) : '';
+  return p;
+}
+
+function actTogglePlanBasis(form, show) {
+  const box = form.querySelector('[data-plan-basis]');
+  if (box) box.hidden = !show;
+  const sel = form.querySelector('select[name="planBasis"]');
+  if (!sel) return;
+  if (!show) sel.value = '';
+  else if (!sel.value) sel.value = '124';
+}
+
 function actRefresh(form, refreshReco) {
   const v = actFormValues(form);
   const s = calcSettlement(v);
+  const u = activationUsedPhone(v);
   const q = function (id) { return document.getElementById(id); };
   const pEl = q('act-principal');
   if (pEl) pEl.textContent = (s.principal < 0 ? '-' : '') + Math.abs(s.principal).toLocaleString('ko-KR') + '원';
@@ -728,17 +908,41 @@ function actRefresh(form, refreshReco) {
   moneySpan(q('act-before'), s.marginBeforeTax);
   moneySpan(q('act-margin'), s.margin);
   moneySpan(q('act-rebate'), s.rebateSum);
+  moneySpan(q('act-used-diff'), u.diff);
+  moneySpan(q('act-used-diff2'), u.diff);
+  moneySpan(q('act-total'), s.margin + u.diff);
+
+  const dateEl = q('act-change-date');
+  if (dateEl) {
+    const d = v.planKeep === '변경' ? planChangeDate(v.date, v.planBasis) : '';
+    dateEl.textContent = d ? fmtDate(d) + ' (' + fmtDow(d) + ')' : '—';
+    dateEl.className = 'calc-value' + (d ? ' pos' : '');
+  }
+
+  const info = actScoreInfo(form, v);
+  const prev = q('act-point-preview');
+  if (prev) prev.textContent = info.manual ? (info.total + '점 (수기)') : (info.segment ? info.total + '점' : '–');
+  const detail = q('act-point-detail');
+  if (detail) {
+    detail.textContent = info.manual
+      ? '수기 입력 값이 우선입니다. [자동점수 다시 계산]을 누르면 자동 값으로 바꿉니다.'
+      : (info.detail && info.detail.length
+        ? info.detail.join(' · ')
+        : '요금제·단말기·가입유형을 고르면 자동으로 계산됩니다.');
+  }
 
   const list = q('act-calc-list');
   if (list) {
     list.innerHTML =
-      '<li><span>+ 리베 합계</span><b>' + s.rebateSum.toLocaleString('ko-KR') + '</b></li>' +
+      '<li><span>+ 최초단가 (리베 합계)</span><b>' + s.rebateSum.toLocaleString('ko-KR') + '</b></li>' +
       '<li><span>− 유심비</span><b>' + s.usimFee.toLocaleString('ko-KR') + '</b></li>' +
       '<li><span>− 추가지원금</span><b>' + s.extraSupport.toLocaleString('ko-KR') + '</b></li>' +
       '<li><span>− 할부금매장추가지원</span><b>' + s.storeExtra.toLocaleString('ko-KR') + '</b></li>' +
-      '<li><span>− 추가대납</span><b>' + s.extraDaenap.toLocaleString('ko-KR') + '</b></li>' +
+      (s.payAmount ? '<li><span>− ' + (s.payKind === '대납' ? '대납' : '송금') + ' 금액</span><b>' + s.payAmount.toLocaleString('ko-KR') + '</b></li>' : '') +
       '<li><span>− 세금</span><b>' + s.tax.toLocaleString('ko-KR') + '</b></li>' +
-      '<li class="total"><span>= 총 마진</span><b>' + s.margin.toLocaleString('ko-KR') + '</b></li>';
+      '<li class="total"><span>= 개통 마진 (세후)</span><b>' + s.margin.toLocaleString('ko-KR') + '</b></li>' +
+      (u.has ? '<li><span>+ 중고폰 차액 (비과세)</span><b>' + u.diff.toLocaleString('ko-KR') + '</b></li>' : '') +
+      '<li class="total"><span>= 합산 총 마진</span><b>' + (s.margin + u.diff).toLocaleString('ko-KR') + '</b></li>';
   }
   const cnt = q('act-slot-count');
   if (cnt) {
@@ -754,10 +958,10 @@ function actRefresh(form, refreshReco) {
 
 function actRecoHtml(v) {
   if (!v.segment) {
-    return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">요금제(예: 초이스 110)나 요금제 구간을 먼저 골라 주세요.</p>';
+    return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">요금제(예: 베이직 30GB)나 요금제 구간을 먼저 골라 주세요.</p>';
   }
   if (!v.model) {
-    return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">모델명(SM-S942N 등)을 입력하면 ' +
+    return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">단말기를 고르거나 모델명(SM-S931N 등)을 입력하면 ' +
       segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 조건의 정책 단가가 나옵니다.</p>';
   }
   const month = App.polMonth || polMonth({});
@@ -839,20 +1043,59 @@ ACTIONS['act-tab'] = function (el) {
   form.querySelectorAll('.modal-tabs .tab').forEach(function (t) {
     t.classList.toggle('active', t.getAttribute('data-tab') === tab);
   });
+  if (tab === 'money') actRefresh(form, true);
+};
+
+ACTIONS['act-recalc-points'] = function (el) {
+  const form = el.closest('form[data-form="ops-save"]');
+  if (!form) return;
+  actApplyPoints(form, true);
+  actRefresh(form, true);
+  toast('MRA 점수를 자동으로 다시 계산했습니다.', 'ok');
+};
+
+CHANGES['act-device-pick'] = function (el) {
+  const form = el.closest('form[data-form="ops-save"]');
+  if (!form || !el.value) return;
+  const parsed = parseDeviceLabel(el.value);
+  const devEl = form.querySelector('input[name="device"]');
+  const modelEl = form.querySelector('input[name="model"]');
+  const petEl = form.querySelector('input[name="petname"]');
+  if (devEl) devEl.value = el.value;
+  if (modelEl) modelEl.value = parsed.model;
+  if (petEl) petEl.value = parsed.petname;
+  actApplyPoints(form, false);
+  actRefresh(form, true);
 };
 
 LIVES['act'] = function (el) {
   const form = el.closest('form[data-form="ops-save"]');
   if (!form) return;
-  if (el.name === 'plan') {
+  const name = el.name || '';
+  if (name === 'baseScore' || name === 'bonusScore') {
+    el.dataset.manual = '1';
+    const manualEl = form.querySelector('input[name="scoreManual"]');
+    if (manualEl) manualEl.value = '1';
+    actRefresh(form, false);
+    return;
+  }
+  if (name === 'device') {
+    const parsed = parseDeviceLabel(el.value);
+    const modelEl = form.querySelector('input[name="model"]');
+    const petEl = form.querySelector('input[name="petname"]');
+    if (modelEl && parsed.model) modelEl.value = parsed.model;
+    if (petEl && parsed.petname) petEl.value = parsed.petname;
+  }
+  if (name === 'plan') {
     const seg = planSegment(el.value);
     const segSel = form.querySelector('select[name="segment"]');
     if (seg && segSel && !segSel.dataset.touched) segSel.value = seg;
   }
-  if (el.name === 'segment') el.dataset.touched = '1';
-  if (/^policy\d+$/.test(el.name || '') && el.value) {
+  if (name === 'segment') el.dataset.touched = '1';
+  if (name === 'planKeep') actTogglePlanBasis(form, el.value === '변경');
+  if (/^policy\d+$/.test(name) && el.value) {
     // 정책을 고르면 그 정책의 단가를 리베 칸에 자동으로 넣습니다. (이미 값이 있으면 그대로)
-    const idx = el.name.replace('policy', '');
+    const idx = name.replace('policy', '');
     const reb = form.querySelector('input[name="rebate' + idx + '"]');
     const v = actFormValues(form);
     if (reb && !amountNum(reb.value) && v.model && v.segment) {
@@ -860,7 +1103,9 @@ LIVES['act'] = function (el) {
       if (row) reb.value = String(unitValue(row, v.joinType));
     }
   }
-  const needsReco = ['plan', 'model', 'joinType', 'segment'].indexOf(el.name) !== -1;
+  const scoreFields = ['plan', 'segment', 'device', 'model', 'petname', 'joinType', 'deviceKind', 'school'];
+  if (scoreFields.indexOf(name) !== -1) actApplyPoints(form, false);
+  const needsReco = ['plan', 'model', 'joinType', 'segment', 'device', 'petname'].indexOf(name) !== -1;
   actRefresh(form, needsReco);
 };
 
@@ -884,7 +1129,7 @@ ACTIONS['ops-delete'] = function (el) {
   if (!rec) return;
   const label = rec.title || rec.device || rec.item || '항목';
   if (!confirmDo('[' + label + '] 항목을 삭제할까요?\n삭제하면 되돌릴 수 없습니다.')) return;
-  if (kind === 'activation') DB.activations = DB.activations.filter(function (x) { return x.id !== id; });
+  if (kind === 'activation') deleteActivationRecord(id);
   else if (kind === 'change') DB.changes = DB.changes.filter(function (x) { return x.id !== id; });
   else if (kind === 'accessory') DB.accessories = DB.accessories.filter(function (x) { return x.id !== id; });
   else DB.cards = DB.cards.filter(function (x) { return x.id !== id; });
@@ -902,6 +1147,105 @@ function policySnapshotOf(codes, rebates) {
   return out;
 }
 
+/* 개통 폼 값 → 저장할 레코드 (테스트에서도 그대로 씁니다) */
+function activationPayloadOf(fd, type) {
+  const device = String(fd.get('device') || '').trim();
+  const parsed = parseDeviceLabel(device);
+  const model = String(fd.get('model') || '').trim() || parsed.model;
+  const petname = String(fd.get('petname') || '').trim() || parsed.petname;
+  const plan = String(fd.get('plan') || '').trim();
+  const segment = String(fd.get('segment') || '') || planSegment(plan);
+  const jt = String(fd.get('joinType') || '');
+  const joinType = JOIN_TYPES.indexOf(jt) !== -1 ? jt : '010';
+  const deviceKind = String(fd.get('deviceKind') || '단말') === '2nd' ? '2nd' : '단말';
+  const school = !!fd.get('school');
+  const planKeep = String(fd.get('planKeep') || '유지') === '변경' ? '변경' : '유지';
+  const basisRaw = Number(String(fd.get('planBasis') || ''));
+  const planBasis = planKeep === '변경' && PLAN_BASE_DAYS.indexOf(basisRaw) !== -1 ? basisRaw : 0;
+  const date = String(fd.get('date') || todayISO());
+  const rebates = [];
+  const codes = [];
+  for (let i = 0; i < POLICY_SLOTS; i += 1) {
+    rebates.push(amountNum(fd.get('rebate' + i)));
+    codes.push(String(fd.get('policy' + i) || ''));
+  }
+  const pk = String(fd.get('payKind') || '없음');
+  const payKind = PAY_KINDS.indexOf(pk) !== -1 ? pk : '없음';
+  const rawBase = fd.get('baseScore');
+  const rawBonus = fd.get('bonusScore');
+  const hasBase = rawBase !== null && rawBase !== undefined && String(rawBase).trim() !== '';
+  const hasBonus = rawBonus !== null && rawBonus !== undefined && String(rawBonus).trim() !== '';
+  const auto = mraPoints({ segment: segment, plan: plan, device: device, model: model, petname: petname, joinType: joinType, deviceKind: deviceKind, school: school });
+  const baseScore = hasBase ? actScoreNum(rawBase) : auto.base;
+  const bonusScore = hasBonus ? actScoreNum(rawBonus) : auto.bonus;
+  const payload = {
+    customerId: String(fd.get('customerId') || ''),
+    type: type,
+    device: device, model: model, petname: petname,
+    plan: plan, segment: segment, joinType: joinType, deviceKind: deviceKind, school: school,
+    planKeep: planKeep,
+    planBasis: planBasis ? String(planBasis) : '',
+    planChangeDate: planBasis ? planChangeDate(date, planBasis) : '',
+    number: formatPhone(String(fd.get('number') || '')),
+    date: date,
+    status: String(fd.get('status') || '개통완료'),
+    seller: String(fd.get('seller') || '').trim(),
+    memo: String(fd.get('memo') || '').trim(),
+    listPrice: amountNum(fd.get('listPrice')),
+    commonSupport: amountNum(fd.get('commonSupport')),
+    extraSupport: amountNum(fd.get('extraSupport')),
+    customerPay: amountNum(fd.get('customerPay')),
+    storeExtraInstallment: amountNum(fd.get('storeExtraInstallment')),
+    usimFee: amountNum(fd.get('usimFee')),
+    payKind: payKind,
+    payAmount: amountNum(fd.get('payAmount')),
+    extraDaenap: 0,
+    usedPhoneModel: String(fd.get('usedPhoneModel') || '').trim(),
+    usedPhoneBuy: amountNum(fd.get('usedPhoneBuy')),
+    usedPhoneSell: amountNum(fd.get('usedPhoneSell')),
+    baseScore: baseScore,
+    bonusScore: bonusScore,
+    score: Math.round((baseScore + bonusScore) * 10) / 10,
+    scoreAuto: String(fd.get('scoreManual') || '') !== '1',
+    policyCodes: codes,
+    rebates: rebates,
+    policySnapshot: policySnapshotOf(codes, rebates)
+  };
+  const calc = calcSettlement(payload);
+  payload.principal = calc.principal;
+  payload.rebateSum = calc.rebateSum;
+  payload.tax = calc.tax;
+  payload.marginBeforeTax = calc.marginBeforeTax;
+  payload.margin = calc.margin;
+  payload.taxRate = calc.taxRate;
+  payload.settledAt = new Date().toISOString();
+  return payload;
+}
+
+function saveActivationRecord(payload, id) {
+  if (!payload || !payload.customerId) return null;
+  let rec = null;
+  if (id) {
+    rec = DB.activations.find(function (x) { return x.id === id; });
+    if (!rec) return null;
+    Object.assign(rec, payload);
+    rec.updatedAt = new Date().toISOString();
+  } else {
+    payload.id = uid('a');
+    payload.createdAt = new Date().toISOString();
+    DB.activations.push(payload);
+    rec = payload;
+  }
+  syncCustomerDevice(rec);
+  syncActivationUsedPhone(rec);
+  return rec;
+}
+
+function deleteActivationRecord(id) {
+  DB.activations = DB.activations.filter(function (a) { return a.id !== id; });
+  removeActivationUsedPhone(id);
+}
+
 FORMS['ops-save'] = function (form) {
   const fd = new FormData(form);
   const kind = form.dataset.kind;
@@ -911,56 +1255,9 @@ FORMS['ops-save'] = function (form) {
 
   if (kind === 'activation') {
     const type = form.dataset.type || '무선';
-    const rebates = [];
-    const codes = [];
-    for (let i = 0; i < POLICY_SLOTS; i += 1) {
-      rebates.push(amountNum(fd.get('rebate' + i)));
-      codes.push(String(fd.get('policy' + i) || ''));
-    }
-    const payload = {
-      customerId: customerId,
-      type: type,
-      device: String(fd.get('device') || '').trim(),
-      model: String(fd.get('model') || '').trim(),
-      petname: String(fd.get('petname') || '').trim(),
-      plan: String(fd.get('plan') || '').trim(),
-      segment: String(fd.get('segment') || '') || planSegment(fd.get('plan')),
-      joinType: String(fd.get('joinType') || '010'),
-      number: formatPhone(String(fd.get('number') || '')),
-      date: String(fd.get('date') || todayISO()),
-      status: String(fd.get('status') || '개통완료'),
-      seller: String(fd.get('seller') || '').trim(),
-      score: amountNum(fd.get('score')),
-      memo: String(fd.get('memo') || '').trim(),
-      listPrice: amountNum(fd.get('listPrice')),
-      commonSupport: amountNum(fd.get('commonSupport')),
-      extraSupport: amountNum(fd.get('extraSupport')),
-      customerPay: amountNum(fd.get('customerPay')),
-      storeExtraInstallment: amountNum(fd.get('storeExtraInstallment')),
-      usimFee: amountNum(fd.get('usimFee')),
-      extraDaenap: amountNum(fd.get('extraDaenap')),
-      policyCodes: codes,
-      rebates: rebates,
-      policySnapshot: policySnapshotOf(codes, rebates)
-    };
+    const payload = activationPayloadOf(fd, type);
     if (!payload.device) { toast('단말기(상품)를 입력해 주세요.', 'error'); return; }
-    const calc = calcSettlement(payload);
-    payload.principal = calc.principal;
-    payload.rebateSum = calc.rebateSum;
-    payload.tax = calc.tax;
-    payload.marginBeforeTax = calc.marginBeforeTax;
-    payload.margin = calc.margin;
-    payload.taxRate = calc.taxRate;
-    payload.settledAt = new Date().toISOString();
-    if (id) {
-      const a = DB.activations.find(function (x) { return x.id === id; });
-      if (!a) return;
-      Object.assign(a, payload);
-    } else {
-      payload.id = uid('a');
-      DB.activations.push(payload);
-      syncCustomerDevice(payload);
-    }
+    if (!saveActivationRecord(payload, id)) return;
   } else if (kind === 'change') {
     const payload = {
       customerId: customerId,
@@ -1017,6 +1314,7 @@ FORMS['ops-save'] = function (form) {
       settleAmount: used ? amountNum(fd.get('settleAmount')) : 0
     };
     if (!payload.title) { toast('내용을 입력해 주세요.', 'error'); return; }
+    if (!used) payload.linkedActivationId = '';
     if (id) {
       const c = DB.cards.find(function (x) { return x.id === id; });
       if (!c) return;
@@ -1054,29 +1352,35 @@ ACTIONS['ops-export'] = function (el) {
 
 function exportActivationsCSV(type, list) {
   const head = [
-    '개통일', '구분', '점수', '판매자', '고객명', '연락처', '통신사', '단말기', '모델명', '펫네임', '가입유형',
-    '요금제', '요금제구간', '출고가', '공통지원금', '추가지원금', '고객결제', '할부금매장추가지원', '할부원금',
-    '유심비', '추가대납'
+    '개통일', '구분', '점수', '기본점수', '가점', '판매자', '고객명', '연락처', '통신사', '단말기', '모델명', '펫네임', '가입유형', '개통유형',
+    '요금제', '요금제구간', '요금제유지여부', '요금제기준일', '요금제변경가능일',
+    '출고가', '공통지원금', '추가지원금', '고객결제', '할부금매장추가지원', '할부원금',
+    '유심비', '대납송금구분', '대납송금금액',
+    '중고폰모델', '중고폰매입', '중고폰매출', '중고폰차액', '개통마진(세후)', '합산총마진'
   ];
   for (let i = 1; i <= POLICY_SLOTS; i += 1) head.push('정책' + i);
   for (let i = 1; i <= POLICY_SLOTS; i += 1) head.push('리베' + i);
-  head.push('리베합계', '세금', '세전마진', '총마진(세후)', '상태', '메모');
+  head.push('리베합계', '세금', '세전마진', '상태', '메모');
 
   const rows = list.map(function (a) {
     const s = settleOf(a);
+    const u = activationUsedPhone(a);
     const c = customerById(a.customerId) || {};
     const codes = Array.isArray(a.policyCodes) ? a.policyCodes : [];
     const rebates = Array.isArray(a.rebates) ? a.rebates : [];
+    const keep = planChangeInfo(a);
     const row = [
-      a.date || '', a.type || '', Number(a.score) || 0, a.seller || '', customerName(a.customerId),
+      a.date || '', a.type || '', actTotalScore(a), actBaseScore(a), actBonusScore(a), a.seller || '', customerName(a.customerId),
       formatPhone(c.phone || a.number || ''), c.carrier || '', a.device || '', a.model || '', a.petname || '', a.joinType || '',
-      a.plan || '', a.segment ? segmentLabel(a.segment) : '',
+      a.deviceKind === '2nd' ? '2nd Device' : '단말',
+      a.plan || '', a.segment ? segmentLabel(a.segment) : '', keep.keep, keep.keep === '변경' ? keep.basis + '일' : '', keep.date || '',
       amountNum(a.listPrice), amountNum(a.commonSupport), amountNum(a.extraSupport), amountNum(a.customerPay),
-      amountNum(a.storeExtraInstallment), s.principal, amountNum(a.usimFee), amountNum(a.extraDaenap)
+      amountNum(a.storeExtraInstallment), s.principal, amountNum(a.usimFee), s.payKind, s.payAmount,
+      u.model || '', u.buy, u.sell, u.diff, s.margin, s.margin + u.diff
     ];
     for (let i = 0; i < POLICY_SLOTS; i += 1) row.push(codes[i] || '');
     for (let i = 0; i < POLICY_SLOTS; i += 1) row.push(amountNum(rebates[i]));
-    row.push(s.rebateSum, s.tax, s.marginBeforeTax, s.margin, a.status || '개통완료', a.memo || '');
+    row.push(s.rebateSum, s.tax, s.marginBeforeTax, a.status || '개통완료', a.memo || '');
     return row;
   });
 

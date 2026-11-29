@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 3;
+const APP_VERSION = 4;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -196,7 +196,11 @@ const SEGMENT_KEYS = PAY_SEGMENTS.map(function (s) { return s.key; });
 const JOIN_TYPES = ['010', 'MNP', '기변'];
 const POLICY_SLOTS = 8;
 const TAX_RATE_DEFAULT = 0.133;
-const POLICY_CHANNELS = ['소매', '도매', '온라인'];
+const POLICY_CHANNELS = ['소매', '온라인'];
+const PLAN_KEEP_OPTIONS = ['유지', '변경'];
+const PLAN_BASE_DAYS = [124, 184];
+const PAY_KINDS = ['없음', '대납', '송금'];
+const DEVICE_KINDS = ['단말', '2nd']; // 단말 개통 / 2nd Device
 const POLICY_CONTRACTS = ['12', '24', '12/24', '무약정'];
 const POLICY_SUPPORTS = ['단말할인', '요금할인', '단말할인+요금할인'];
 
@@ -208,7 +212,57 @@ function segmentMin(key) {
   return seg ? seg.min : 0;
 }
 /* 요금제 이름에서 월정액을 읽어 7구간 중 하나를 고릅니다. (예: '초이스 110' → 110K 이상) */
+/*
+ * 요금제 이름 → 구간. telnara-SC 의 구간표(2026-11 기준)를 먼저 보고,
+ * 표에 없는 이름은 이름 안의 숫자로 추정합니다.
+ *   · 위 표의 '37K 이하/대상 외' 요금제는 단가표 구간(37K)을 쓰되,
+ *     MRA 포인트에서는 0P 로 계산하도록 planOutOfTarget() 으로 알려 줍니다.
+ */
+const PLAN_SEGMENT_MAP = [
+  ['초이스 더블', '120K'],
+  ['초이스 110', '110K'],
+  ['베이직 100', '90K'],
+  ['초이스 90', '90K'],
+  ['베이직 80', '69K'],
+  ['베이직 110GB', '69K'],
+  ['베이직 90GB', '61K'],
+  ['베이직 70GB', '61K'],
+  ['베이직 50GB', '61K'],
+  ['베이직 30GB', '61K'],
+  ['베이직 21GB', '55K'],
+  ['베이직 14GB', '55K'],
+  ['베이직 10GB', '37K'],
+  ['베이직 7GB', '37K'],
+  ['베이직 4GB', '37K'],
+  ['베이직 1.4GB', '37K'],
+  ['베이직 600MB', '37K'],
+  ['음성 18.7', '37K'],
+  ['음성 12.1', '37K'],
+  ['키즈 38', '61K'],
+  ['키즈 28', '37K'],
+  ['키즈 24', '37K'],
+  ['키즈 20', '37K'],
+  ['키즈 13', '37K'],
+  ['웰컴 5', '69K'],
+  ['웰컴 3', '55K'],
+  ['웰컴 1', '37K']
+];
+const PLAN_OUT_OF_TARGET = ['베이직 1.4GB', '베이직 600MB', '음성 18.7', '음성 12.1', '키즈 24', '키즈 20', '키즈 13'];
+function planNorm(plan) {
+  return String(plan == null ? '' : plan).replace(/\s+/g, ' ').trim().toUpperCase();
+}
+function planMapHit(plan) {
+  const norm = planNorm(plan);
+  if (!norm) return null;
+  const sorted = PLAN_SEGMENT_MAP.slice().sort(function (a, b) { return b[0].length - a[0].length; });
+  for (let i = 0; i < sorted.length; i += 1) {
+    if (norm.indexOf(planNorm(sorted[i][0])) !== -1) return sorted[i][0];
+  }
+  return null;
+}
 function planSegment(plan) {
+  const hit = planMapHit(plan);
+  if (hit) { const row = PLAN_SEGMENT_MAP.find(function (r) { return r[0] === hit; }); return row ? row[1] : ''; }
   const nums = String(plan || '').match(/\d[\d,]*/g) || [];
   let best = 0;
   nums.forEach(function (s) {
@@ -218,8 +272,13 @@ function planSegment(plan) {
     if (v > best) best = v;
   });
   if (!best) return '';
-  const hit = PAY_SEGMENTS.find(function (s) { return best >= s.min; });
-  return hit ? hit.key : '';
+  const seg = PAY_SEGMENTS.find(function (s) { return best >= s.min; });
+  return seg ? seg.key : '';
+}
+function planOutOfTarget(plan) {
+  const hit = planMapHit(plan);
+  if (!hit) return false;
+  return PLAN_OUT_OF_TARGET.indexOf(hit) !== -1;
 }
 /* 금액 칸 값: 쉼표·공백·'-' 등을 버리고 숫자만 읽습니다. */
 function amountNum(v) {
@@ -234,13 +293,32 @@ function taxRate() {
 function taxRatePct() { return Math.round(taxRate() * 1000) / 10; }
 
 /*
- * 개통 건 정산 계산 (telnara-SC 5장 계산식)
+ * 개통 건 정산 계산 (2026-11-29 확정 공식)
  *   할부원금   = 출고가 − 공통지원금 − 추가지원금 − 고객결제 − 할부금매장추가지원
- *   세금       = round((리베 합계 − 추가지원금) × 세율)
- *   세전 마진  = 리베 합계 − 유심비 − 추가지원금 − 할부금매장추가지원 − 추가대납
- *   총 마진    = 세전 마진 − 세금
+ *   최초단가합계 = 정책 리베 1~8 합계
+ *   세금       = round(max(0, 최초단가합계 − 대납금액) × 세율)   ← 대납
+ *              = round(최초단가합계 × 세율)                      ← 송금 · 없음(미대납)
+ *   세전 마진  = 최초단가합계 − 유심비 − 추가지원금 − 할부금매장추가지원 − 대납/송금금액
+ *   세후 마진  = 세전 마진 − 세금
+ *   중고폰 차액(매출 − 매입)은 세금 없음(비과세). 합산 총 마진 = 세후 마진 + 중고폰 차액
  *   ※ 대납·지원(M~M+6) 회차 분배는 이 앱에서 다루지 않습니다.
  */
+function payKindOf(rec) {
+  rec = rec || {};
+  const k = String(rec.payKind || '').trim();
+  if (k === '대납' || k === '송금') return k;
+  if (k === '없음' || k === '미대납') return '없음';
+  // 예전 자료: 추가대납 금액만 적혀 있던 건은 대납으로 계산합니다.
+  return amountNum(rec.extraDaenap) ? '대납' : '없음';
+}
+function payAmountOf(rec) {
+  rec = rec || {};
+  const kind = payKindOf(rec);
+  if (kind === '없음') return 0;
+  const v = amountNum(rec.payAmount);
+  if (v) return v;
+  return kind === '대납' ? amountNum(rec.extraDaenap) : 0;
+}
 function calcSettlement(rec) {
   rec = rec || {};
   const listPrice = amountNum(rec.listPrice);
@@ -250,35 +328,185 @@ function calcSettlement(rec) {
   const storeExtra = amountNum(rec.storeExtraInstallment);
   const usimFee = amountNum(rec.usimFee);
   const extraDaenap = amountNum(rec.extraDaenap);
+  const payKind = payKindOf(rec);
+  const payAmount = payAmountOf(rec);
   const rebates = (Array.isArray(rec.rebates) ? rec.rebates : []).map(amountNum);
   const rebateSum = rebates.reduce(function (a, b) { return a + b; }, 0);
   const principal = listPrice - commonSupport - extraSupport - customerPay - storeExtra;
-  const taxBase = rebateSum - extraSupport;
+  // 대납은 대납금액을 뺀 금액에만 세금, 송금·미대납은 최초단가(리베 합계) 전체에 세금.
+  const taxBase = payKind === '대납' ? Math.max(0, rebateSum - payAmount) : rebateSum;
   const tax = Math.round(taxBase * taxRate());
-  const marginBeforeTax = rebateSum - usimFee - extraSupport - storeExtra - extraDaenap;
+  const marginBeforeTax = rebateSum - usimFee - extraSupport - storeExtra - payAmount;
   const margin = marginBeforeTax - tax;
   return {
     listPrice: listPrice, commonSupport: commonSupport, extraSupport: extraSupport,
     customerPay: customerPay, storeExtra: storeExtra, usimFee: usimFee, extraDaenap: extraDaenap,
+    payKind: payKind, payAmount: payAmount,
     rebates: rebates, rebateSum: rebateSum, principal: principal, taxBase: taxBase,
     tax: tax, marginBeforeTax: marginBeforeTax, margin: margin, taxRate: taxRate()
   };
 }
 function settleOf(rec) { return calcSettlement(rec || {}); }
 
-/* 개통 목록 요약: 건수 · 점수 · 마진 합계 */
+/* 개통 목록 요약: 건수 · 점수 · 마진 합계 (+ 중고폰 차액 합산) */
 function actTotals(list) {
-  const out = { count: list.length, score: 0, rebate: 0, tax: 0, beforeTax: 0, margin: 0, wireless: 0, wired: 0 };
+  const out = {
+    count: list.length, score: 0, baseScore: 0, bonusScore: 0,
+    rebate: 0, tax: 0, beforeTax: 0, margin: 0, usedDiff: 0, totalMargin: 0,
+    wireless: 0, wired: 0
+  };
   list.forEach(function (a) {
     const s = settleOf(a);
-    out.score += amountNum(a.score);
+    const u = activationUsedPhone(a);
+    out.baseScore += actBaseScore(a);
+    out.bonusScore += actBonusScore(a);
+    out.score += actTotalScore(a);
     out.rebate += s.rebateSum;
     out.tax += s.tax;
     out.beforeTax += s.marginBeforeTax;
     out.margin += s.margin;
+    out.usedDiff += u.diff;
+    out.totalMargin += s.margin + u.diff;
     if (a.type === '유선') out.wired += 1; else out.wireless += 1;
   });
+  out.score = Math.round(out.score * 10) / 10;
   return out;
+}
+
+/* ---------------------- 단말기 이름 · 점수 · 요금제 기준일 ---------------------- */
+/* '펫네임 (모델명)' → { petname, model, label } */
+function parseDeviceLabel(value) {
+  const raw = String(value == null ? '' : value).trim();
+  if (!raw) return { petname: '', model: '', label: '' };
+  const m = raw.match(/^(.*?)\s*[\(（]\s*([^\(\)（）]+?)\s*[\)）]\s*$/);
+  if (m) {
+    const petname = String(m[1] || '').trim();
+    const model = String(m[2] || '').trim();
+    return { petname: petname, model: model, label: deviceLabel(petname, model) };
+  }
+  // 괄호 없이 모델명만 적은 경우 (SM-S931N, AIP-AIR, AT-M130K …)
+  if (/^[A-Za-z][A-Za-z0-9\-]{2,}$/.test(raw) && /\d/.test(raw)) {
+    return { petname: '', model: raw, label: raw };
+  }
+  return { petname: raw, model: '', label: raw };
+}
+function deviceLabel(petname, model) {
+  const p = String(petname || '').trim();
+  const m = String(model || '').trim();
+  if (p && m) return p + ' (' + m + ')';
+  return p || m;
+}
+/* 정책·단가표에 등록된 단말기 목록 (모델명·펫네임) */
+function deviceCatalog() {
+  const map = {};
+  (DB && Array.isArray(DB.unitPrices) ? DB.unitPrices : []).forEach(function (r) {
+    if (!r) return;
+    const model = String(r.model || '').trim();
+    const petname = String(r.petname || '').trim();
+    if (!model && !petname) return;
+    const key = (model || petname).toUpperCase();
+    if (!map[key]) map[key] = { model: model, petname: petname, label: deviceLabel(petname, model), months: {} };
+    else if (!map[key].petname && petname) { map[key].petname = petname; map[key].label = deviceLabel(petname, model); }
+    if (r.month) map[key].months[r.month] = true;
+  });
+  return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) {
+    return a.label.localeCompare(b.label, 'ko');
+  });
+}
+/* 요금제 유지/변경 · 변경 가능일(개통일 + 124/184일) */
+function planChangeDate(dateISO, basis) {
+  const days = Number(basis);
+  if (!dateISO || PLAN_BASE_DAYS.indexOf(days) === -1) return '';
+  return addDays(dateISO, days);
+}
+function planKeepOf(a) {
+  return a && a.planKeep === '변경' ? '변경' : '유지';
+}
+function planChangeInfo(a) {
+  a = a || {};
+  const keep = planKeepOf(a);
+  const basis = PLAN_BASE_DAYS.indexOf(Number(a.planBasis)) !== -1 ? Number(a.planBasis) : 0;
+  const date = keep === '변경' ? (a.planChangeDate || planChangeDate(a.date, basis)) : '';
+  return { keep: keep, basis: basis, date: date };
+}
+/* 개통 건에 함께 적은 중고폰 매입·매출 (세금 없음) */
+function activationUsedPhone(a) {
+  a = a || {};
+  const model = String(a.usedPhoneModel || '').trim();
+  const buy = amountNum(a.usedPhoneBuy);
+  const sell = amountNum(a.usedPhoneSell);
+  return { model: model, buy: buy, sell: sell, diff: sell - buy, has: !!(model || buy || sell) };
+}
+/* 점수는 소수(1.2 · 0.8)를 쓰므로 금액용 amountNum 대신 따로 읽습니다. */
+function scoreAmount(v) {
+  if (v == null || v === '') return 0;
+  const n = Number(String(v).replace(/,/g, '').replace(/[^\d.\-]/g, ''));
+  return isFinite(n) ? n : 0;
+}
+/* 점수: 기본 + 가점 (저장된 값이 없으면 예전 score 를 기본으로 봅니다) */
+function actBaseScore(a) {
+  a = a || {};
+  return a.baseScore != null && a.baseScore !== '' ? scoreAmount(a.baseScore) : scoreAmount(a.score);
+}
+function actBonusScore(a) { return scoreAmount(a && a.bonusScore); }
+function actTotalScore(a) {
+  return Math.round((actBaseScore(a) + actBonusScore(a)) * 10) / 10;
+}
+
+/* ------------------ 개통 건 ↔ 중고폰(제휴카드·중고폰 탭) 연동 ------------------ */
+function usedPhoneCardForActivation(actId) {
+  if (!actId) return null;
+  return (DB.cards || []).find(function (c) { return c && c.linkedActivationId === actId; }) || null;
+}
+/*
+ * 개통 건에 중고폰 모델·매입·매출이 적혀 있으면 DB.cards 의 '중고폰' 목록에
+ * 같은 고객(customerId)으로 등록/수정하고, 지우면 함께 지웁니다.
+ * 중고폰 차액은 세금 없이(비과세) 계산합니다.
+ */
+function syncActivationUsedPhone(a) {
+  if (!a || !a.id) return null;
+  const used = activationUsedPhone(a);
+  const exist = usedPhoneCardForActivation(a.id);
+  if (!used.has) {
+    if (exist) DB.cards = DB.cards.filter(function (c) { return c !== exist; });
+    return null;
+  }
+  const title = (used.model || a.device || '중고폰') + ' 매입';
+  if (exist) {
+    exist.customerId = a.customerId;
+    exist.kind = '중고폰';
+    exist.title = title;
+    exist.date = a.date || todayISO();
+    exist.buyPrice = used.buy;
+    exist.settleAmount = used.sell;
+    if (USED_SETTLE_METHODS.indexOf(exist.settleMethod) === -1) exist.settleMethod = '';
+    if (!exist.status) exist.status = '완료';
+    if (exist.demo === true) exist.demo = false;
+    exist.updatedAt = new Date().toISOString();
+    return exist;
+  }
+  const card = {
+    id: uid('cd'),
+    customerId: a.customerId,
+    kind: '중고폰',
+    title: title,
+    date: a.date || todayISO(),
+    status: '완료',
+    memo: '개통 등록에서 함께 적은 중고폰',
+    buyPrice: used.buy,
+    settleAmount: used.sell,
+    settleMethod: '',
+    linkedActivationId: a.id,
+    createdAt: new Date().toISOString()
+  };
+  DB.cards.push(card);
+  return card;
+}
+function removeActivationUsedPhone(actId) {
+  if (!actId) return 0;
+  const before = DB.cards.length;
+  DB.cards = DB.cards.filter(function (c) { return !c || c.linkedActivationId !== actId; });
+  return before - DB.cards.length;
 }
 
 /* --------------------------- 정책 · 단가 조회 --------------------------- */
@@ -308,10 +536,27 @@ function unitRowsOf(month, code, segment) {
   });
 }
 function unitRowFor(month, code, segment, model) {
-  const target = String(model || '').trim().toUpperCase();
-  if (!target) return null;
-  return unitRowsOf(month, code, segment).find(function (r) {
-    return String(r.model || '').trim().toUpperCase() === target;
+  // '펫네임 (모델명)' 으로 들어와도 모델명·펫네임 어느 쪽으로든 찾습니다.
+  const parsed = parseDeviceLabel(model);
+  const cands = [parsed.model, parsed.petname]
+    .map(function (v) { return String(v || '').trim().toUpperCase(); })
+    .filter(Boolean);
+  if (!cands.length) return null;
+  const rows = unitRowsOf(month, code, segment);
+  let hit = rows.find(function (r) {
+    return cands.indexOf(String(r.model || '').trim().toUpperCase()) !== -1;
+  });
+  if (hit) return hit;
+  hit = rows.find(function (r) {
+    const pet = String(r.petname || '').trim().toUpperCase();
+    return pet && cands.indexOf(pet) !== -1;
+  });
+  if (hit) return hit;
+  // 모델명 코드가 이름 안에 들어 있는 경우 (예: 단말기 칸에 '갤럭시 S25 (SM-S931N)')
+  const codeCands = cands.filter(function (c) { return c.length >= 5 && c.indexOf(' ') === -1; });
+  return rows.find(function (r) {
+    const m = String(r.model || '').trim().toUpperCase();
+    return m && codeCands.some(function (c) { return c.indexOf(m) !== -1 || m.indexOf(c) !== -1; });
   }) || null;
 }
 function unitValue(row, joinType) {
@@ -327,8 +572,9 @@ function recommendPolicies(month, segment, joinType, model) {
     if (!policyActive(p)) return;
     if (Array.isArray(p.joinTypes) && p.joinTypes.length && p.joinTypes.indexOf(joinType) === -1) return;
     if (p.planLimit && model) {
-      const name = String(model).toUpperCase();
-      if (String(p.planLimit).toUpperCase() === name) return;
+      const parsed = parseDeviceLabel(model);
+      const names = [String(model), parsed.model, parsed.petname].map(function (v) { return String(v || '').toUpperCase(); }).filter(Boolean);
+      if (names.indexOf(String(p.planLimit).toUpperCase()) !== -1) return;
     }
     const row = unitRowFor(month, p.code, segment, model);
     if (!row || row.disabled) return;
@@ -384,8 +630,22 @@ function migrate(raw) {
       c.settleAmount = amountNum(c.settleAmount);
       c.settleMethod = USED_SETTLE_METHODS.indexOf(c.settleMethod) !== -1 ? c.settleMethod : '';
     }
+    if (c.linkedActivationId == null) c.linkedActivationId = '';
     return c;
   });
+  // 소매 매장이라 도매 정책은 쓰지 않습니다. 예시로 깔렸던 도매 정책·단가를 정리합니다.
+  // (직접 만든 정책은 건드리지 않습니다)
+  const droppedCodes = {};
+  out.policies = out.policies.filter(function (p) {
+    if (!p || typeof p !== 'object') return false;
+    const wholesale = String(p.channel || '') === '도매' || /^MB[A-Z]?-/.test(String(p.code || ''));
+    if (wholesale && p.demo === true) { droppedCodes[String(p.code || '')] = true; return false; }
+    return true;
+  });
+  const droppedList = Object.keys(droppedCodes);
+  if (droppedList.length) {
+    out.unitPrices = out.unitPrices.filter(function (r) { return !r || droppedCodes[String(r.code || '')] !== true; });
+  }
   const s = out.settings && typeof out.settings === 'object' && !Array.isArray(out.settings) ? out.settings : {};
   const rate = Number(s.taxRate);
   out.settings = { taxRate: isFinite(rate) && rate > 0 && rate < 1 ? rate : TAX_RATE_DEFAULT };
@@ -614,9 +874,7 @@ const DEMO_POLICIES = [
     guide: '90K 이상 요금제 전용 정책입니다. 90K 미만 요금제로 개통하면 지급되지 않습니다.' },
   { code: 'MRA-00-01', name: '통합 요금제', channel: '소매', contract: '12/24', supportTypes: ['요금할인'],
     guide: '요금할인 전용 정책입니다. 단말할인으로 개통하면 지급되지 않습니다.' },
-  { code: 'MBA-02-01', name: '도매 기본 정책', channel: '도매', contract: '12/24', supportTypes: ['단말할인'],
-    guide: '도매 채널 기본 정책입니다. 소매 개통에는 지급되지 않습니다.' },
-  { code: 'MBA-04-01', name: '추가지원금 전산 등록 활성화 정책 (소매)', channel: '소매', contract: '24', supportTypes: ['단말할인', '요금할인'],
+  { code: 'MRA-04-01', name: '추가지원금 전산 등록 활성화 정책 (소매)', channel: '소매', contract: '24', supportTypes: ['단말할인', '요금할인'],
     guide: '추가지원금을 전산에 등록한 건에만 지급됩니다. 24개월 약정 전용입니다.' },
   { code: '2611-서부-소매-02-01', name: '초이스 더블 패키지 (제휴카드)', channel: '소매', contract: '24', supportTypes: ['단말할인', '요금할인'],
     guide: '제휴카드 발급을 함께 진행한 건에 지급됩니다. 2026-11-30까지 운영하는 한시 정책입니다.' }
@@ -688,10 +946,6 @@ function installDemoPolicies(db) {
     // MRA-00-01 : 요금할인 전용 (소액)
     DEMO_MODELS.slice(0, 2).forEach(function (m) {
       pushRow('MRA-00-01', seg, m[0], m[1], [40000, 35000, 30000]);
-    });
-    // MBA-02-01 : 도매
-    DEMO_MODELS.slice(0, 2).forEach(function (m) {
-      pushRow('MBA-02-01', seg, m[0], m[1], [clamp0(base[2] - 40000), clamp0(base[2] - 50000), clamp0(base[2] - 60000)]);
     });
   });
 }
