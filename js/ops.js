@@ -83,6 +83,8 @@ function renderOps(params) {
         '</div>'
       : '') +
 
+    (tab === '제휴카드·중고폰' ? usedPhoneSummaryHtml() : '') +
+
     '<section class="card">' +
       '<div class="filter-bar">' +
         opsFilters(tab) +
@@ -112,6 +114,40 @@ function activationSummaryHtml(type) {
       '<span class="stat-delta">세전 ' + Number(t.beforeTax).toLocaleString('ko-KR') + '원</span></div></div>' +
     '<div class="stat-card"><div><span class="stat-label">세금 합계 (' + taxRatePct() + '%)</span><strong class="stat-value">' + Number(t.tax).toLocaleString('ko-KR') + '<span>원</span></strong>' +
       '<span class="stat-delta">리베 합계 ' + Number(t.rebate).toLocaleString('ko-KR') + '원</span></div></div>' +
+    '</div>';
+}
+
+/* ------------------------- 중고폰 매입·매출 요약 카드 ------------------------- */
+function usedPhoneSummaryHtml() {
+  const t = usedPhoneTotals();
+  const money = function (v) { return Number(v).toLocaleString('ko-KR'); };
+  const rateText = t.buy > 0
+    ? '매입 대비 ' + t.rate + '%' + (t.diff < 0 ? ' (손실)' : ' (이익)')
+    : '매입단가를 넣으면 마진율이 계산됩니다';
+  const missingText = t.missing
+    ? '매입단가·수납 금액을 채워 주세요'
+    : (t.count ? '모든 건에 금액이 들어 있습니다' : '중고폰을 등록하면 여기에 합계가 나옵니다');
+  return '<div class="stat-grid stat-grid-4">' +
+    '<div class="stat-card"><span class="stat-ico green">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M7.5 10L12 14.5 16.5 10"/><path d="M4 20h16"/></svg>' +
+    '</span><div><span class="stat-label">중고폰 매입 합계</span>' +
+      '<strong class="stat-value">' + money(t.buy) + '<span>원</span></strong>' +
+      '<span class="stat-delta">중고폰 ' + t.count + '건 · 완료 ' + t.done + '건</span></div></div>' +
+    '<div class="stat-card"><span class="stat-ico violet">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg>' +
+    '</span><div><span class="stat-label">수납·송금 합계 (매출)</span>' +
+      '<strong class="stat-value">' + money(t.settle) + '<span>원</span></strong>' +
+      '<span class="stat-delta">송금 ' + money(t.send) + '원 · 할부수납 ' + money(t.install) + '원</span></div></div>' +
+    '<div class="stat-card"><span class="stat-ico amber">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 7-7"/><path d="M17 8h4v4"/></svg>' +
+    '</span><div><span class="stat-label">차액 (매출 − 매입)</span>' +
+      '<strong class="stat-value' + (t.diff < 0 ? ' neg' : '') + '">' + money(t.diff) + '<span>원</span></strong>' +
+      '<span class="stat-delta">' + rateText + '</span></div></div>' +
+    '<div class="stat-card"><span class="stat-ico">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><path d="M12 16.5h.01"/></svg>' +
+    '</span><div><span class="stat-label">금액 미입력</span>' +
+      '<strong class="stat-value">' + t.missing + '<span>건</span></strong>' +
+      '<span class="stat-delta">' + missingText + '</span></div></div>' +
     '</div>';
 }
 
@@ -285,14 +321,19 @@ function opsRows() {
       return String(b.date || '').localeCompare(String(a.date || ''));
     });
 
-  if (!list.length) return '<tr><td colspan="6" style="padding:0">' + emptyState('💳', '등록된 제휴카드·중고폰 업무가 없습니다', '발급 신청이나 매입 견적을 등록하고 완료 여부를 관리하세요.', '<button class="btn primary small" data-action="ops-add" data-kind="card">+ 제휴카드·중고폰</button>') + '</td></tr>';
+  if (!list.length) return '<tr><td colspan="9" style="padding:0">' + emptyState('💳', '등록된 제휴카드·중고폰 업무가 없습니다', '발급 신청이나 매입 견적을 등록하고 완료 여부를 관리하세요. 중고폰은 매입단가와 수납·송금 금액까지 적을 수 있습니다.', '<button class="btn primary small" data-action="ops-add" data-kind="card">+ 제휴카드·중고폰</button>') + '</td></tr>';
 
   return list.map(function (c) {
+    const used = isUsedPhone(c);
+    const dash = '<span class="muted-text">—</span>';
     return '<tr' + (c.status === '완료' ? ' class="row-done"' : '') + '>' +
       '<td class="cell-main" data-label=""><div class="cell-customer"><div class="avatar sm">' + avatarOf(customerName(c.customerId)) + '</div>' +
         '<div><div class="cc-name">' + esc(customerName(c.customerId)) + '</div><div class="muted-text" style="font-size:11px">' + esc((customerById(c.customerId) || {}).carrier || '') + '</div></div></div></td>' +
       '<td data-label="구분">' + statusBadge(c.kind) + '</td>' +
       '<td data-label="내용"><strong>' + esc(c.title) + '</strong>' + (c.memo ? '<br><span class="muted-text" style="font-size:11px">' + esc(c.memo) + '</span>' : '') + '</td>' +
+      '<td data-label="매입단가" class="nowrap num">' + (used ? moneyCell(usedPhoneBuy(c)) : dash) + '</td>' +
+      '<td data-label="정산방식" class="nowrap">' + (used ? settleMethodBadge(usedPhoneMethod(c)) : dash) + '</td>' +
+      '<td data-label="수납·송금" class="nowrap num">' + (used ? moneyCell(usedPhoneSettle(c)) : dash) + '</td>' +
       '<td data-label="등록일">' + fmtDate(c.date) + '</td>' +
       '<td data-label="상태">' + statusSelect('card', c.id, c.status, ['미완료', '완료']) + '</td>' +
       '<td class="row-actions-cell" data-label=""><div class="row-actions">' +
@@ -303,13 +344,19 @@ function opsRows() {
   }).join('');
 }
 
+function settleMethodBadge(method) {
+  if (method === '송금') return '<span class="badge info no-dot">송금</span>';
+  if (method === '할부수납') return '<span class="badge violet no-dot">할부수납</span>';
+  return '<span class="muted-text">—</span>';
+}
+
 function opsTable(tab) {
   const head = {
     '무선 개통': ['고객', '단말기', '요금제', '개통일', '할부원금', '리베 합계', '세금', '총 마진', '판매자·점수', '상태', ''],
     '유선 개통': ['고객', '상품', '요금제', '개통일', '할부원금', '리베 합계', '세금', '총 마진', '판매자·점수', '상태', ''],
     '변경·해지·대납': ['고객', '구분', '내용', '예정일', '금액', '상태', ''],
     '악세사리': ['고객', '품목', '주문일', '금액', '상태', ''],
-    '제휴카드·중고폰': ['고객', '구분', '내용', '등록일', '상태', '']
+    '제휴카드·중고폰': ['고객', '구분', '내용', '매입단가', '정산방식', '수납·송금', '등록일', '상태', '']
   }[tab];
   return '<table class="table table-stack' + (isActTab(tab) ? ' ledger-table' : '') + '"><thead><tr>' + head.map(function (h, i) {
     return '<th' + (i === head.length - 1 ? ' style="text-align:right"' : '') + '>' + h + '</th>';
@@ -430,13 +477,20 @@ function openOpsForm(kind, id, type) {
       '</div>' + textareaField('메모', 'memo', rec ? rec.memo : '', { rows: 2, placeholder: '색상·수량 등' });
   } else {
     headTitle = '제휴카드·중고폰 ' + title;
+    const kindVal = rec ? rec.kind : '제휴카드';
     fields = '<div class="form-grid">' +
         '<label class="field"><span>고객 <em>*</em></span><select name="customerId" required>' + customerOptions(rec ? rec.customerId : '') + '</select></label>' +
-        selectField('구분', 'kind', rec ? rec.kind : '제휴카드', ['제휴카드', '중고폰']) +
+        '<label class="field"><span>구분</span><select name="kind" data-change="card-kind">' +
+          ['제휴카드', '중고폰'].map(function (k) {
+            return '<option value="' + esc(k) + '"' + (k === kindVal ? ' selected' : '') + '>' + esc(k) + '</option>';
+          }).join('') +
+        '</select></label>' +
         field('내용', 'title', rec ? rec.title : '', { required: true, placeholder: '예) 우리카드 발급 신청 / 아이폰 13 매입' }) +
         field('등록일', 'date', rec ? rec.date : todayISO(), { type: 'date', required: true }) +
         selectField('상태', 'status', rec ? rec.status : '미완료', ['미완료', '완료']) +
-      '</div>' + textareaField('메모', 'memo', rec ? rec.memo : '', { rows: 2, placeholder: '필요 서류·확인 사항' });
+      '</div>' +
+      usedPhoneFieldsHtml(rec) +
+      textareaField('메모', 'memo', rec ? rec.memo : '', { rows: 2, placeholder: '필요 서류·확인 사항' });
   }
 
   const body = '' +
@@ -450,7 +504,63 @@ function openOpsForm(kind, id, type) {
       '</div>' +
     '</form>';
   openModal(body);
+  const cardForm = document.querySelector('#modal form[data-form="ops-save"]');
+  if (cardForm) {
+    const block = cardForm.querySelector('[data-used-block]');
+    if (block && !block.hidden) usedFormRefresh(cardForm);
+  }
 }
+
+/* 구분이 중고폰일 때만 보이는 매입단가·정산방식·수납·송금 금액 칸 */
+function usedPhoneFieldsHtml(rec) {
+  const r = rec || {};
+  const method = usedPhoneMethod(r) || '송금';
+  const value = function (v) { return v == null || Number(v) === 0 || v === '' ? '' : esc(v); };
+  return '<div data-used-block' + (isUsedPhone(rec) ? '' : ' hidden') + '>' +
+    '<p class="section-label">중고폰 매입 · 매출 정산</p>' +
+    '<div class="form-grid">' +
+      '<label class="field"><span>매입단가 (원)</span>' +
+        '<input type="text" name="buyPrice" value="' + value(r.buyPrice) + '" inputmode="numeric" data-live="used" placeholder="예) 320,000">' +
+        '<span class="hint">중고폰을 사들인 가격 (비용)</span></label>' +
+      '<label class="field"><span>정산 방식</span>' +
+        '<select name="settleMethod" data-live="used">' +
+          USED_SETTLE_METHODS.map(function (m) {
+            return '<option value="' + esc(m) + '"' + (m === method ? ' selected' : '') + '>' + esc(m) + '</option>';
+          }).join('') +
+        '</select><span class="hint">송금 = 고객에게 송금 · 할부수납 = 남은 할부 수납</span></label>' +
+      '<label class="field"><span>수납·송금 금액 (원)</span>' +
+        '<input type="text" name="settleAmount" value="' + value(r.settleAmount) + '" inputmode="numeric" data-live="used" placeholder="예) 350,000">' +
+        '<span class="hint">매출로 잡히는 금액</span></label>' +
+      '<label class="field"><span>차액 (매출 − 매입)</span>' +
+        '<span class="calc-value" id="used-diff">0원</span>' +
+        '<span class="hint">수납·송금 금액에서 매입단가를 뺀 금액</span></label>' +
+    '</div>' +
+  '</div>';
+}
+
+function usedFormRefresh(form) {
+  if (!form) return;
+  const fd = new FormData(form);
+  const buy = amountNum(fd.get('buyPrice'));
+  const settle = amountNum(fd.get('settleAmount'));
+  moneySpan(document.getElementById('used-diff'), settle - buy);
+}
+
+CHANGES['card-kind'] = function (el) {
+  const form = el.closest('form[data-form="ops-save"]');
+  if (!form) return;
+  const block = form.querySelector('[data-used-block]');
+  if (!block) return;
+  const used = el.value === '중고폰';
+  block.hidden = !used;
+  if (used) usedFormRefresh(form);
+};
+
+LIVES['used'] = function (el) {
+  const form = el.closest('form[data-form="ops-save"]');
+  if (!form) return;
+  usedFormRefresh(form);
+};
 
 /* --------------------------- 개통 등록/수정 모달 --------------------------- */
 function moneyFieldLive(label, name, value, opts) {
@@ -892,13 +1002,19 @@ FORMS['ops-save'] = function (form) {
       DB.accessories.push(payload);
     }
   } else {
+    const cardKind = String(fd.get('kind') || '제휴카드');
+    const used = cardKind === '중고폰';
+    const method = String(fd.get('settleMethod') || '');
     const payload = {
       customerId: customerId,
-      kind: String(fd.get('kind') || '제휴카드'),
+      kind: cardKind,
       title: String(fd.get('title') || '').trim(),
       date: String(fd.get('date') || todayISO()),
       status: String(fd.get('status') || '미완료'),
-      memo: String(fd.get('memo') || '').trim()
+      memo: String(fd.get('memo') || '').trim(),
+      buyPrice: used ? amountNum(fd.get('buyPrice')) : 0,
+      settleMethod: used ? (USED_SETTLE_METHODS.indexOf(method) !== -1 ? method : '송금') : '',
+      settleAmount: used ? amountNum(fd.get('settleAmount')) : 0
     };
     if (!payload.title) { toast('내용을 입력해 주세요.', 'error'); return; }
     if (id) {

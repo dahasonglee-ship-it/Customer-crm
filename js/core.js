@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 2;
+const APP_VERSION = 3;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -149,7 +149,8 @@ function pickTone(status) {
     '대기': 'warn', '완료': 'ok',
     '주문접수': 'info', '도착완료': 'warn', '전달완료': 'ok',
     '미완료': 'warn', '예약': 'info', '취소': 'muted',
-    '진행중': 'warn', '개통완료': 'ok'
+    '진행중': 'warn', '개통완료': 'ok',
+    '제휴카드': 'violet', '중고폰': 'info'
   };
   return map[status] || 'muted';
 }
@@ -375,6 +376,16 @@ function migrate(raw) {
   ['customers', 'activations', 'changes', 'accessories', 'cards', 'reservations', 'consultations', 'events', 'policies', 'unitPrices'].forEach(function (k) {
     if (!Array.isArray(out[k])) out[k] = [];
   });
+  // 제휴카드·중고폰: 예전에 저장한 자료에는 매입단가·정산방식·수납송금금액이 없습니다.
+  // 중고폰 건은 숫자/빈 값으로 채워 넣고, 제휴카드 건은 건드리지 않습니다.
+  out.cards = out.cards.filter(function (c) { return c && typeof c === 'object'; }).map(function (c) {
+    if (c.kind === '중고폰' || c.buyPrice != null || c.settleAmount != null || c.settleMethod) {
+      c.buyPrice = amountNum(c.buyPrice);
+      c.settleAmount = amountNum(c.settleAmount);
+      c.settleMethod = USED_SETTLE_METHODS.indexOf(c.settleMethod) !== -1 ? c.settleMethod : '';
+    }
+    return c;
+  });
   const s = out.settings && typeof out.settings === 'object' && !Array.isArray(out.settings) ? out.settings : {};
   const rate = Number(s.taxRate);
   out.settings = { taxRate: isFinite(rate) && rate > 0 && rate < 1 ? rate : TAX_RATE_DEFAULT };
@@ -533,9 +544,13 @@ function seedData() {
 
   const cards = [
     { id: 'cd1', customerId: 'c6', kind: '제휴카드', title: 'LG U+ 우리카드 발급 신청', date: d(-3), status: '미완료', memo: '사업자등록증 사본 확인 필요', createdAt: now, demo: true },
-    { id: 'cd2', customerId: 'c5', kind: '중고폰', title: '아이폰 13 미니 매입 견적', date: d(-5), status: '미완료', memo: '액정 상태 확인 후 견적', createdAt: now, demo: true },
+    { id: 'cd2', customerId: 'c5', kind: '중고폰', title: '아이폰 13 미니 매입 견적', date: d(-5), status: '미완료', memo: '액정 상태 확인 후 견적',
+      buyPrice: 320000, settleMethod: '송금', settleAmount: 350000, createdAt: now, demo: true },
     { id: 'cd3', customerId: 'c2', kind: '제휴카드', title: 'KT KB카드 발급', date: d(-20), status: '완료', memo: '', createdAt: now, demo: true },
-    { id: 'cd4', customerId: 'c3', kind: '중고폰', title: '갤럭시 Z 플립5 매입', date: d(-30), status: '완료', memo: '', createdAt: now, demo: true }
+    { id: 'cd4', customerId: 'c3', kind: '중고폰', title: '갤럭시 Z 플립5 매입', date: d(-30), status: '완료', memo: '할부 잔액 수납으로 정산',
+      buyPrice: 430000, settleMethod: '할부수납', settleAmount: 560000, createdAt: now, demo: true },
+    { id: 'cd5', customerId: 'c1', kind: '중고폰', title: '아이폰 14 프로 256GB 매입', date: d(-12), status: '완료', memo: '기기 상태 A급',
+      buyPrice: 640000, settleMethod: '송금', settleAmount: 720000, createdAt: now, demo: true }
   ];
 
   const reservations = [
@@ -776,6 +791,39 @@ function opsCounts() {
 }
 
 function pendingWorkTotal() { return opsCounts().total; }
+
+/* ------------------------- 중고폰 매입·매출 정산 ------------------------- */
+const USED_SETTLE_METHODS = ['송금', '할부수납'];
+
+function isUsedPhone(c) { return !!c && c.kind === '중고폰'; }
+function usedPhoneMoney(c, key) {
+  const v = Number(c && c[key]);
+  return isFinite(v) ? Math.round(v) : 0;
+}
+function usedPhoneBuy(c) { return usedPhoneMoney(c, 'buyPrice'); }
+function usedPhoneSettle(c) { return usedPhoneMoney(c, 'settleAmount'); }
+/* 차액 = 수납·송금 금액(매출) − 매입단가 */
+function usedPhoneDiff(c) { return usedPhoneSettle(c) - usedPhoneBuy(c); }
+function usedPhoneMethod(c) {
+  return c && USED_SETTLE_METHODS.indexOf(c.settleMethod) !== -1 ? c.settleMethod : '';
+}
+function usedPhoneTotals() {
+  const list = DB.cards.filter(isUsedPhone);
+  const t = { count: list.length, done: 0, buy: 0, settle: 0, send: 0, install: 0, missing: 0 };
+  list.forEach(function (c) {
+    const buy = usedPhoneBuy(c);
+    const settle = usedPhoneSettle(c);
+    t.buy += buy;
+    t.settle += settle;
+    if (usedPhoneMethod(c) === '송금') t.send += settle;
+    else if (usedPhoneMethod(c) === '할부수납') t.install += settle;
+    if (!buy && !settle) t.missing += 1;
+    if (c.status === '완료') t.done += 1;
+  });
+  t.diff = t.settle - t.buy;
+  t.rate = t.buy > 0 ? Math.round(t.diff / t.buy * 1000) / 10 : 0;
+  return t;
+}
 
 function monthlyStats(key) {
   const inMonth = function (iso) { return iso && monthKey(iso) === key; };
