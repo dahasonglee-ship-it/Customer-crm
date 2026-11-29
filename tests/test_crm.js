@@ -421,3 +421,315 @@ check('정책 화면에 도매 정책이 보이지 않는다', function () {
   ok(html.indexOf('MBA-') === -1, '도매 정책 코드');
   ok(html.indexOf('도매') === -1, '도매 글자');
 });
+
+/* ==========================================================================
+   9. v6 — 7가지 반영 검증
+   ========================================================================== */
+function withModalHost(fn) {
+  var host = { open: false, className: '', innerHTML: '', showModal: function () { this.open = true; }, close: function () {}, querySelector: function () { return null; } };
+  var prevGet = document.getElementById;
+  var prevQuery = document.querySelector;
+  document.getElementById = function (id) { return id === 'modal' ? host : null; };
+  document.querySelector = function () { return null; };
+  try { fn(host); } finally {
+    document.getElementById = prevGet;
+    document.querySelector = prevQuery;
+  }
+  return host.innerHTML;
+}
+function todayPlus(n) { return addDays(todayISO(), n); }
+
+/* ---- 1. 단말기 선택 시 출고가 자동 입력 ---- */
+check('모델 마스터: 실제 출고가를 읽고, 확인 안 된 모델은 0(미확인)', function () {
+  DB = seedData();
+  eq(deviceListPrice('갤럭시 S25 (SM-S931N)'), 1155000);
+  eq(deviceListPrice('아이폰 17 프로 (AIP17P)'), 1782000);
+  eq(deviceListPrice('아이폰 16e (AIP16E)'), 990000);
+  eq(deviceListPrice('아이폰 17 (AIP17)'), 1450000);
+  eq(deviceListPrice('SM-A166N'), 0, 'SM-A166N 출고가 미확인');
+  ok(!modelMasterEntry('SM-A166N').listPrice, '미확인은 비움');
+  ok(String(modelMasterEntry('SM-S931N').priceSource).length > 0, '출고가 출처');
+});
+check('단말기 빠른 선택 목록에 아이폰이 펫네임 (모델명) 으로 나온다', function () {
+  DB = seedData();
+  var list = deviceCatalog();
+  var ip17 = list.filter(function (d) { return d.model === 'AIP17'; })[0];
+  ok(ip17, '아이폰 17 이 목록에 있어야 합니다');
+  eq(ip17.label, '아이폰 17 (AIP17)');
+  eq(ip17.listPrice, 1450000);
+  ok(ip17.priceKnown, '출고가 확인됨');
+  var l705 = list.filter(function (d) { return d.model === 'SM-L705N'; })[0];
+  ok(l705, '워치8 도 목록에');
+});
+check('개통 저장 시 출고가가 비어 있으면 모델 출고가로 채운다', function () {
+  DB = seedData();
+  var fd = fakeFD({
+    customerId: 'c1', device: '갤럭시 S25 (SM-S931N)', plan: '베이직 30GB', joinType: '기변',
+    supportType: '공시지원금', date: '2026-11-29', status: '개통완료'
+  });
+  var payload = activationPayloadOf(fd, '무선');
+  eq(payload.listPrice, 1155000, '모델 출고가 자동');
+  eq(payload.model, 'SM-S931N');
+  eq(payload.supportType, '공시지원금');
+});
+check('직접 넣은 출고가는 그대로 저장된다', function () {
+  DB = seedData();
+  var fd = fakeFD({
+    customerId: 'c1', device: '갤럭시 S25 (SM-S931N)', plan: '베이직 30GB', joinType: '기변',
+    date: '2026-11-29', listPrice: '900,000'
+  });
+  eq(activationPayloadOf(fd, '무선').listPrice, 900000);
+});
+
+/* ---- 2. 정책 자동 기본 적용 (MRA-03 → MRA-01 → MRA-00-01) ---- */
+check('지원금 유형과 정책 지원금유형이 이어진다', function () {
+  var mra01 = policyByCode('MRA-01');
+  var mra0001 = policyByCode('MRA-00-01');
+  DB = seedData();
+  mra01 = policyByCode('MRA-01');
+  mra0001 = policyByCode('MRA-00-01');
+  ok(policySupports(mra01, '공시지원금'), 'MRA-01 은 단말할인+요금할인');
+  ok(policySupports(mra01, '선택약정'));
+  ok(policySupports(mra0001, '선택약정'), 'MRA-00-01 은 요금할인');
+  ok(!policySupports(mra0001, '공시지원금'), 'MRA-00-01 은 공시지원금 미지원');
+  eq(planBasisForSupport('공시지원금'), 184);
+  eq(planBasisForSupport('선택약정'), 124);
+});
+check('조건이 차면 MRA-03 이 그 구간·가입유형 단가로 먼저 들어간다', function () {
+  DB = seedData();
+  var list = autoPolicyCandidates('90K', '기변', '갤럭시 S26 (SM-S942N)', '공시지원금');
+  eq(list.map(function (r) { return r.policy.code; }).join(','), 'MRA-03,MRA-01');
+  eq(list[0].amount, 220000, 'MRA-03 90K 기변');
+  eq(list[1].amount, 50000, 'MRA-01 90K 기변');
+  var withPoint = autoPolicyCandidates('90K', '기변', '갤럭시 S26 (SM-S942N)', '선택약정');
+  eq(withPoint.map(function (r) { return r.policy.code; }).join(','), 'MRA-03,MRA-01,MRA-00-01');
+  eq(withPoint[2].amount, 20000, 'MRA-00-01 90K 기변');
+});
+check('구간마다 MRA-03 단가가 다르게 잡힌다 (120K·110K·90K·69K·61K·55K·37K)', function () {
+  DB = seedData();
+  var want = [270000, 270000, 230000, 190000, 110000, 110000, 110000]; // SM-S942N MNP
+  SEGMENT_KEYS.forEach(function (seg, i) {
+    var list = autoPolicyCandidates(seg, 'MNP', 'SM-S942N', '공시지원금');
+    eq(list[0].policy.code, 'MRA-03');
+    eq(list[0].amount, want[i], seg + ' MNP');
+  });
+});
+check('MRA-03 단가가 없는 모델은 MRA-01/00-01 로 채운다 (아이폰 17 프로)', function () {
+  DB = seedData();
+  var list = autoPolicyCandidates('90K', '기변', '아이폰 17 프로 (AIP17P)', '선택약정');
+  ok(list.length > 0, '정책이 있어야 합니다');
+  eq(list[0].policy.code, 'MRA-01');
+  eq(list[0].amount, 20000);
+  ok(!list.some(function (r) { return r.policy.code === 'MRA-03'; }), 'MRA-03 단가 없음');
+});
+check('단가가 미운영인 모델은 자동 적용 후보에서 빠진다 (아이폰 17)', function () {
+  DB = seedData();
+  var list = autoPolicyCandidates('90K', '기변', '아이폰 17 (AIP17)', '공시지원금');
+  eq(list.length, 0, '미운영은 넣지 않음');
+});
+check('개통 등록 모달에 지원금 유형·자동 적용 안내가 있다', function () {
+  DB = seedData();
+  var html = withModalHost(function () { openActivationForm(null, '무선'); });
+  ok(html.indexOf('name="supportType"') !== -1, '지원금 유형 선택');
+  ok(html.indexOf('선택약정(요금할인)') !== -1, '선택약정 표기');
+  ok(html.indexOf('act-auto-note') !== -1, '자동 적용 안내');
+  ok(html.indexOf('act-list-price-note') !== -1, '출고가 안내');
+  ok(html.indexOf('act-new-customer') !== -1, '개통 창 안 신규 고객');
+  ok(html.indexOf('name="newCustomerBirth"') !== -1, '신규 고객 생년월일');
+  ok(html.indexOf('정책 자동 적용 (MRA-03') !== -1, '자동 적용 버튼');
+});
+
+/* ---- 3. 신규 고객 폼 — 연락처 바로 아래 생년월일 ---- */
+check('신규 고객 폼: 연락처 바로 아래에 생년월일', function () {
+  DB = seedData();
+  var html = withModalHost(function () { openCustomerForm(null, ''); });
+  var iPhone = html.indexOf('name="phone"');
+  var iBirth = html.indexOf('name="birth"');
+  var iCarrier = html.indexOf('name="carrier"');
+  ok(iPhone > -1 && iBirth > iPhone, '생년월일은 연락처 뒤');
+  ok(iBirth < iCarrier, '생년월일은 통신사 앞');
+});
+
+/* ---- 4·5. 고객 먼저 → 개통 / 상담 선택 ---- */
+check('신규 고객 저장 직후 개통·상담 선택 창이 뜬다', function () {
+  DB = blankDB();
+  DB.customers = [];
+  var html = withModalHost(function () {
+    var c = createCustomerRecord({ name: '테스트고객', phone: '010-1234-5678', birth: '1990-03-25' });
+    eq(DB.customers.length, 1, '고객 저장');
+    eq(DB.customers[0].birth, '1990-03-25');
+    openCustomerNextStep(c);
+  });
+  ok(html.indexOf('cust-next-activation') !== -1, '개통 이어가기');
+  ok(html.indexOf('cust-next-consult') !== -1, '상담만');
+  ok(html.indexOf('테스트고객') !== -1);
+});
+check('개통 등록 창은 넘겨받은 고객을 미리 선택한다', function () {
+  DB = seedData();
+  var html = withModalHost(function () { openActivationForm(null, '무선', 'c2'); });
+  ok(html.indexOf('<option value="c2" selected>') !== -1, '고객 미리 선택');
+});
+check('상담 기록 창은 고객·오늘 날짜로 열리고 상담 이력으로 이어진다', function () {
+  DB = seedData();
+  var html = withModalHost(function () { openConsultForm(null, 'c2', { focusContent: true }); });
+  ok(html.indexOf('<option value="c2" selected>') !== -1, '고객 미리 선택');
+  ok(html.indexOf('name="date" value="' + todayISO() + '"') !== -1, '상담일 기본 오늘');
+  ok(html.indexOf('name="content"') !== -1, '상담 메모 칸');
+  ok(html.indexOf('data-next="consult-history"') !== -1, '저장 후 상담 이력으로');
+});
+
+/* ---- 6. 기준일 자동 + 달력 표시 ---- */
+check('지원금 유형이 기준일을 자동으로 정한다 (공시 184 · 선약 124)', function () {
+  var a = planChangeInfo({ date: '2026-11-29', planKeep: '변경', supportType: '공시지원금' });
+  eq(a.basis, 184);
+  eq(a.date, '2027-06-01');
+  var b = planChangeInfo({ date: '2026-11-29', planKeep: '변경', supportType: '선택약정' });
+  eq(b.basis, 124);
+  eq(b.date, '2027-04-02');
+  var manual = planChangeInfo({ date: '2026-11-29', planKeep: '변경', planBasis: '124', supportType: '공시지원금' });
+  eq(manual.basis, 124, '직접 고른 기준일 우선');
+});
+check('개통 저장 시 지원금 유형에 맞는 기준일·변경 가능일이 저장된다', function () {
+  DB = seedData();
+  var fd = fakeFD({
+    customerId: 'c1', device: '갤럭시 S25 (SM-S931N)', plan: '베이직 30GB', joinType: '기변',
+    supportType: '선택약정', planKeep: '변경', date: '2026-11-29'
+  });
+  var payload = activationPayloadOf(fd, '무선');
+  eq(payload.planBasis, '124');
+  eq(payload.planChangeDate, '2027-04-02');
+});
+check('달력에 요금제 변경 가능일이 일정으로 뜬다', function () {
+  DB = blankDB();
+  DB.customers = [{ id: 'c1', name: '김민수', phone: '010-1111-2222', status: '정상' }];
+  DB.activations = [{
+    id: 'a1', customerId: 'c1', type: '무선', device: '갤럭시 S25 (SM-S931N)', plan: '베이직 30GB',
+    date: todayISO(), planKeep: '변경', planBasis: '124', planChangeDate: addDays(todayISO(), 124)
+  }];
+  var day = addDays(todayISO(), 124);
+  var items = dayItems(day);
+  var plan = items.filter(function (x) { return x.kind === 'plan'; });
+  eq(plan.length, 1, '변경 가능일 일정');
+  eq(plan[0].customerId, 'c1');
+  var html = renderCalendar({ month: monthKey(day), date: day });
+  ok(html.indexOf('요금제 변경 가능') !== -1, '달력 표시');
+  ok(html.indexOf('요금제 변경 가능 <b>') !== -1, '이번 달 건수');
+});
+check('개통 건을 지우면 달력의 변경 가능일도 사라진다', function () {
+  DB.activations = [];
+  var day = addDays(todayISO(), 124);
+  eq(dayItems(day).filter(function (x) { return x.kind === 'plan'; }).length, 0);
+});
+
+/* ---- 7. 아이폰 단가 시드 ---- */
+check('아이폰 16e · 17 프로 단가가 telnara 실제 값으로 들어간다', function () {
+  DB = seedData();
+  var m = monthKey(todayISO());
+  var r16 = unitRowFor(m, 'MRA-03', '90K', '아이폰 16e (AIP16E)');
+  ok(r16, '아이폰 16e MRA-03');
+  eq(r16.p010, 135000);
+  eq(r16.mnp, 125000);
+  eq(r16.change, 115000);
+  var r17 = unitRowFor(m, 'MRA-01', '120K', '아이폰 17 프로 (AIP17P)');
+  ok(r17, '아이폰 17 프로 MRA-01');
+  eq(r17.p010, 50000);
+  eq(r17.change, 40000);
+  var r17pm = unitRowFor(m, 'MRA-04', '90K', 'AIP17P');
+  eq(r17pm.p010, 120000);
+});
+check('단가 없는 아이폰 모델은 미운영 행으로 비워 둔다', function () {
+  DB = seedData();
+  var m = monthKey(todayISO());
+  var row = unitRowFor(m, 'MRA-03', '90K', '아이폰 17 (AIP17)');
+  ok(row, '미운영 행이 있어야 합니다');
+  ok(row.disabled === true, '미운영');
+  eq(row.p010, 0);
+  eq(row.change, 0);
+});
+check('모델 마스터·시드는 기존 저장 자료를 덮어쓰지 않는다', function () {
+  var legacy = seedData();
+  legacy.modelMaster = legacy.modelMaster.filter(function (m) { return m.model !== 'AIP17'; });
+  legacy.unitPrices = legacy.unitPrices.filter(function (r) { return String(r.model) !== 'AIP17'; });
+  legacy.unitSeedVersion = 0;
+  // 사용자가 고친 단가
+  var row = legacy.unitPrices.filter(function (r) {
+    return r.code === 'MRA-03' && r.segment === '90K' && r.model === 'SM-S942N';
+  })[0];
+  row.p010 = 999999;
+  row.demo = false;
+  var m = migrate(legacy);
+  eq(m.unitPrices.filter(function (r) { return r.code === 'MRA-03' && r.segment === '90K' && r.model === 'SM-S942N'; })[0].p010, 999999, '사용자 수정값 유지');
+  ok(m.modelMaster.some(function (x) { return x.model === 'AIP17'; }), '새 모델만 추가');
+  ok(m.unitPrices.some(function (r) { return String(r.model) === 'AIP17'; }), '새 모델 단가 행 추가');
+  eq(Number(m.unitSeedVersion), 1, '한 번만 채움');
+});
+check('기존 자료에 사용자가 만든 정책 단가는 그대로 둔다', function () {
+  var db = seedData();
+  db.unitPrices.push({ id: 'u-mine', month: monthKey(todayISO()), code: 'MRA-03', segment: '90K', model: 'MY-MODEL', petname: '내 단말기', p010: 123, mnp: 456, change: 789 });
+  var m = migrate(db);
+  var mine = m.unitPrices.filter(function (r) { return r.id === 'u-mine'; })[0];
+  eq(mine.p010, 123);
+  eq(mine.mnp, 456);
+});
+
+/* ---- 회귀: 지원금유형이 새 열로 내보내진다 ---- */
+check('정산 CSV 에 지원금유형 열이 있다', function () {
+  DB = seedData();
+  DB.activations = [{
+    id: 'a1', customerId: 'c1', type: '무선', device: '갤럭시 S25 (SM-S931N)', plan: '베이직 30GB',
+    date: '2026-11-29', joinType: '기변', supportType: '선택약정', rebates: [100000], payKind: '없음'
+  }];
+  var prevBlob = Blob;
+  var captured = '';
+  Blob = function (parts) { captured = String(parts && parts[0] || ''); };
+  try {
+    exportActivationsCSV('무선', DB.activations);
+  } finally {
+    Blob = prevBlob;
+  }
+  ok(captured.indexOf('지원금유형') !== -1, '머리글');
+  ok(captured.indexOf('선택약정') !== -1, '값');
+});
+
+/* ---- 화면 스모크 (7개 화면 모두) ---- */
+check('모든 화면이 오류 없이 렌더된다', function () {
+  DB = seedData();
+  App.opsTab = '무선 개통'; App.opsStatus = '전체'; App.opsKind = '전체'; App.opsQuery = '';
+  App.polMonth = null; App.polCode = null; App.polSegment = null; App.polQuery = '';
+  App.consultTab = '상담 이력'; App.customerFilter = '전체'; App.quickQuery = '';
+  ['dashboard', 'customers', 'calendar', 'ops', 'consult', 'policies', 'data'].forEach(function (r) {
+    var html = VIEWS[r].render({});
+    ok(typeof html === 'string' && html.length > 120, r + ' 렌더');
+  });
+  var act = VIEWS.ops.render({ tab: '제휴카드·중고폰' });
+  ok(act.indexOf('중고폰 매입 합계') !== -1, '중고폰 요약 유지');
+  var wired = VIEWS.ops.render({ tab: '유선 개통' });
+  ok(wired.length > 100, '유선 개통 탭');
+});
+check('빈 매장에서도 화면이 깨지지 않는다', function () {
+  DB = blankDB();
+  App.opsTab = '무선 개통'; App.opsStatus = '전체'; App.opsKind = '전체'; App.opsQuery = '';
+  ['dashboard', 'customers', 'calendar', 'ops', 'consult', 'data'].forEach(function (r) {
+    var html = VIEWS[r].render({});
+    ok(typeof html === 'string', r + ' 빈 화면');
+  });
+});
+
+check('예전 예시(데모) 단가는 telnara 실제 값으로 맞춘다 (사용자 수정은 유지)', function () {
+  var db = seedData();
+  var m = monthKey(todayISO());
+  var row = db.unitPrices.filter(function (r) {
+    return r.code === 'MRA-01' && r.segment === '90K' && r.model === 'SM-S942N';
+  })[0];
+  row.p010 = 180000; row.mnp = 170000; row.change = 160000; row.demo = true; row.disabled = false;
+  var mine = db.unitPrices.filter(function (r) {
+    return r.code === 'MRA-03' && r.segment === '90K' && r.model === 'SM-S731N';
+  })[0];
+  mine.p010 = 180001; mine.demo = false;
+  db.unitSeedVersion = 0;
+  migrate(db);
+  eq(row.p010, 60000, '데모 값은 실제값으로');
+  eq(row.mnp, 60000);
+  eq(row.change, 50000);
+  eq(mine.p010, 180001, '사용자 수정은 그대로');
+});

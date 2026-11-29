@@ -55,7 +55,7 @@ var SHEETS = {
   '고객': ['ID', '고객명', '전화번호', '통신사', '상태', '성향태그', '성향메모', '최근단말기', '가입일', '생년월일', '추소'],
   '개통': [
     'ID', '구분', '고객ID', '고객명', '단말기/상품', '요금제', '번호', '개통일', '상태', '메모',
-    '모델명', '펫네임', '가입유형', '요금제구간', '출고가', '공통지원금', '추가지원금', '고객결제',
+    '모델명', '펫네임', '가입유형', '지원금유형', '요금제구간', '출고가', '공통지원금', '추가지원금', '고객결제',
     '할부금매장추가지원', '할부원금', '유심비', '추가대납', '리베합계', '세금', '세전마진', '총마진', '판매자', '점수', '정책',
     '요금제유지/변경', '요금제기준일', '요금제변경가능일', '대납송금구분', '대납송금금액',
     '연동중고폰모델', '연동중고폰매입', '연동중고폰매출', '연동중고폰차액', '기본점수', '가점', '개통마진(세후)', '합산총마진', '개통유형'
@@ -68,11 +68,12 @@ var SHEETS = {
   '달력일정': ['ID', '날짜', '시간', '제목', '구분', '고객명', '메모'],
   '정책': ['정책코드', '정책명', '적용시작', '적용종료', '가입유형', '채널', '약정', '지원금유형', '요금제한정', '확인조건', '지급기준', '상태'],
   '정책단가': ['적용월', '정책코드', '요금제구간', '모델명', '펫네임', '010', 'MNP', '기변', '미운영'],
+  '모델마스터': ['모델명', '펫네임', '출고가', '출고가출처', '비고'],
   '원본JSON': ['저장시각', '매장명', 'JSON'],
   '공용정보': ['항목', '값']
 };
 
-var SHEET_ORDER = ['고객', '개통', '변경대납', '악세사리', '제휴중고폰', '상담이력', '방문예약', '달력일정', '정책', '정책단가', '원본JSON', '공용정보'];
+var SHEET_ORDER = ['고객', '개통', '변경대납', '악세사리', '제휴중고폰', '상담이력', '방문예약', '달력일정', '정책', '정책단가', '모델마스터', '원본JSON', '공용정보'];
 
 /* 여러 직원이 함께 쓰는 '공용 자료' 모드에서 마지막 저장 정보를 담는 탭 */
 var META_SHEET = '공용정보';
@@ -90,6 +91,7 @@ var COLUMN_WIDTHS = {
   '달력일정': { base: 105, wide: { 4: 230, 7: 220 } },
   '정책': { base: 110, wide: { 2: 240, 11: 380 } },
   '정책단가': { base: 100, wide: { 4: 160, 5: 160 } },
+  '모델마스터': { base: 130, wide: { 3: 340, 4: 260 } },
   '원본JSON': { base: 130, wide: { 1: 200, 3: 600 } }
 };
 
@@ -192,6 +194,7 @@ function writeBackup_(db, savedAt, storeName) {
   var events = isArray_(db.events) ? db.events : [];
   var policies = isArray_(db.policies) ? db.policies : [];
   var unitPrices = isArray_(db.unitPrices) ? db.unitPrices : [];
+  var modelMaster = isArray_(db.modelMaster) ? db.modelMaster : [];
 
   var nameById = {};
   customers.forEach(function (c) { if (c && c.id) nameById[c.id] = c.name || ''; });
@@ -235,7 +238,7 @@ function writeBackup_(db, savedAt, storeName) {
       return [
         s(a.id), s(a.type), s(a.customerId), nameOf(a.customerId),
         s(a.device), s(a.plan), s(a.number), s(a.date), s(a.status), s(a.memo),
-        s(a.model), s(a.petname), s(a.joinType), s(a.segment),
+        s(a.model), s(a.petname), s(a.joinType), s(a.supportType), s(a.segment),
         n(a.listPrice), n(a.commonSupport), n(a.extraSupport), n(a.customerPay),
         n(a.storeExtraInstallment), n(a.principal), n(a.usimFee), n(a.extraDaenap),
         n(a.rebateSum), n(a.tax), n(a.marginBeforeTax), n(a.margin), s(a.seller), n(a.score),
@@ -339,6 +342,16 @@ function writeBackup_(db, savedAt, storeName) {
       ];
     });
 
+  rows['모델마스터'] = modelMaster
+    .slice()
+    .sort(function (a, b) { return s(a.petname).localeCompare(s(b.petname), 'ko'); })
+    .map(function (m) {
+      return [
+        s(m.model), s(m.petname), n(m.listPrice), s(m.priceSource),
+        m.listPrice ? '' : '출고가 미확인'
+      ];
+    });
+
   Object.keys(rows).forEach(function (name) {
     writeTable_(ss, name, rows[name]);
   });
@@ -357,7 +370,8 @@ function writeBackup_(db, savedAt, storeName) {
       '방문예약': rows['방문예약'].length,
       '달력일정': rows['달력일정'].length,
       '정책': rows['정책'].length,
-      '정책단가': rows['정책단가'].length
+      '정책단가': rows['정책단가'].length,
+      '모델마스터': rows['모델마스터'].length
     }
   };
 }
@@ -485,7 +499,7 @@ function metaInfo_() {
   var ss = openSS_();
   var meta = readMeta_();
   var counts = {};
-  ['고객', '개통', '변경대납', '악세사리', '제휴중고폰', '상담이력', '방문예약', '달력일정', '정책', '정책단가'].forEach(function (name) {
+  ['고객', '개통', '변경대납', '악세사리', '제휴중고폰', '상담이력', '방문예약', '달력일정', '정책', '정책단가', '모델마스터'].forEach(function (name) {
     var sh = ss.getSheetByName(name);
     counts[name] = sh ? Math.max(0, sh.getLastRow() - 1) : 0;
   });

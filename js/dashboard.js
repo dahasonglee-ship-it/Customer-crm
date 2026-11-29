@@ -50,7 +50,9 @@ function renderDashboard(params) {
           ? '<span class="badge violet no-dot">예약</span>'
           : it.kind === 'debt'
             ? '<span class="badge warn no-dot">대납</span>'
-            : '<span class="badge info no-dot">일정</span>';
+            : it.kind === 'plan'
+              ? '<span class="badge ok no-dot">요금제 변경</span>'
+              : '<span class="badge info no-dot">일정</span>';
         return '<div class="today-item"><span class="t-time">' + (it.time || '—') + '</span>' +
           '<span class="t-title">' + esc(it.title) + (it.customerId ? ' · ' + esc(customerName(it.customerId)) : '') + '</span>' +
           '<span class="t-kind">' + kindBadge + '</span></div>';

@@ -164,17 +164,20 @@ ACTIONS['consult-filter'] = function (el) {
   navigate('consult', { tab: '방문 예약', status: App.consultStatus });
 };
 
-function openConsultForm(id, customerId) {
+function openConsultForm(id, customerId, opts) {
+  opts = opts || {};
   if (!DB.customers.length) {
     toast('먼저 고객을 등록해 주세요.', 'error');
     navigate('customers', {});
     return;
   }
   const s = id ? DB.consultations.find(function (x) { return x.id === id; }) : null;
+  const focusContent = opts.focusContent === true;
   const body = '' +
-    '<div class="modal-head"><div style="flex:1"><h3>' + (s ? '상담 기록 수정' : '상담 기록') + '</h3><p>상담 내용과 다음에 할 일을 남겨 두세요.</p></div>' +
+    '<div class="modal-head"><div style="flex:1"><h3>' + (s ? '상담 기록 수정' : '상담 기록') + '</h3><p>' +
+      (focusContent ? '상담 메모를 적고 저장하면 오늘 날짜와 함께 상담 이력에 바로 기록됩니다.' : '상담 내용과 다음에 할 일을 남겨 두세요.') + '</p></div>' +
       '<button type="button" class="modal-close" data-close aria-label="닫기">✕</button></div>' +
-    '<form data-form="consult-save"' + (s ? ' data-id="' + s.id + '"' : '') + '>' +
+    '<form data-form="consult-save"' + (s ? ' data-id="' + s.id + '"' : '') + (focusContent ? ' data-next="consult-history"' : '') + '>' +
       '<div class="modal-body">' +
         '<div class="form-grid">' +
           '<label class="field"><span>고객 <em>*</em></span><select name="customerId" required>' + customerOptions(s ? s.customerId : (customerId || '')) + '</select></label>' +
@@ -189,7 +192,13 @@ function openConsultForm(id, customerId) {
         '<button type="submit" class="btn primary">저장</button>' +
       '</div>' +
     '</form>';
-  openModal(body);
+  openModal(body, { focus: focusContent ? false : true });
+  if (focusContent) {
+    setTimeout(function () {
+      const ta = document.querySelector('#modal textarea[name="content"]');
+      if (ta) { try { ta.focus({ preventScroll: true }); } catch (e) { try { ta.focus(); } catch (e2) {} } }
+    }, 30);
+  }
 }
 
 function openReservationForm(id, customerId, date) {
@@ -282,7 +291,13 @@ FORMS['consult-save'] = function (form) {
     payload.createdAt = new Date().toISOString();
     DB.consultations.push(payload);
   }
-  persist(true); closeModal(); renderRoute();
+  persist(true); closeModal();
+  if (!id && form.dataset.next === 'consult-history') {
+    App.consultTab = '상담 이력';
+    navigate('consult', { tab: '상담 이력' });
+  } else {
+    renderRoute();
+  }
   toast(id ? '상담 기록을 수정했습니다.' : '상담 기록을 저장했습니다.', 'ok');
 };
 

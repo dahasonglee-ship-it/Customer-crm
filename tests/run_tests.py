@@ -15,7 +15,7 @@ except ImportError:
     sys.exit(2)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FILES = ["js/core.js", "js/points.js", "js/ops.js", "js/policies.js"]
+FILES = ["js/core.js", "js/points.js", "js/ops.js", "js/policies.js", "js/customers.js", "js/calendar.js", "js/consult.js", "js/dashboard.js", "js/data.js"]
 
 PRELUDE = r"""
 var window = {};

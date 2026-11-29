@@ -722,7 +722,7 @@ function renderData() {
           '<div class="divider"></div>' +
           '<p class="muted-text shared-status" id="shared-status">' + sharedStatusHtml() + '</p>' +
           (cfgSheet.shared ? '' : '<p class="muted-text" id="sheet-status">' + sheetStatusHtml() + '</p>') +
-          '<p class="muted-text sheet-note">• 고객·개통·변경대납·악세사리·제휴중고폰·상담이력·방문예약·달력일정 8개 탭이 최신 내용으로 다시 쓰이고, 원본JSON·공용정보 탭에 전체 자료와 저장 기록이 남습니다.</p>' +
+          '<p class="muted-text sheet-note">• 고객·개통·변경대납·악세사리·제휴중고폰·상담이력·방문예약·달력일정·정책·정책단가·모델마스터 11개 탭이 최신 내용으로 다시 쓰이고, 원본JSON·공용정보 탭에 전체 자료와 저장 기록이 남습니다.</p>' +
           '<p class="muted-text sheet-note">• <b>동시에 고치면 마지막에 저장한 사람의 내용이 남습니다.</b> 다른 직원이 고친 내용은 [새로고침]으로 확인하세요.</p>' +
           '<details class="sheet-help"><summary>시트 준비 방법 보기 (관보님·관리자용)</summary>' +
             '<ol>' +
@@ -860,11 +860,14 @@ ACTIONS['reset-all'] = function () {
   if (!confirmDo('모든 자료를 삭제하고 빈 매장으로 시작할까요?\n고객·개통·상담 자료가 지워지고, 정책·단가표와 세율 설정은 유지됩니다.\n삭제한 자료는 되돌릴 수 없습니다.')) return;
   if (!confirmDo('마지막 확인입니다. 정말 전체 데이터를 초기화할까요?\n(권장: 먼저 JSON 백업을 받아 두세요)')) return;
   const keep = {
-    policies: DB.policies, unitPrices: DB.unitPrices, settings: DB.settings, policySeeded: DB.policySeeded
+    policies: DB.policies, unitPrices: DB.unitPrices, settings: DB.settings, policySeeded: DB.policySeeded,
+    modelMaster: DB.modelMaster, unitSeedVersion: DB.unitSeedVersion
   };
   DB = blankDB();
   DB.policies = keep.policies || [];
   DB.unitPrices = keep.unitPrices || [];
+  DB.modelMaster = keep.modelMaster || [];
+  DB.unitSeedVersion = keep.unitSeedVersion || 0;
   DB.settings = keep.settings || { taxRate: TAX_RATE_DEFAULT };
   DB.policySeeded = keep.policySeeded === true;
   persist(true);

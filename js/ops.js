@@ -239,7 +239,8 @@ function opsRows() {
         '<td data-label="단말기"><strong>' + esc(a.device) + '</strong>' +
           (a.model && String(a.device || '').indexOf(a.model) === -1 ? '<div class="muted-text" style="font-size:11px">' + esc(a.model) + (a.petname ? ' · ' + esc(a.petname) : '') + '</div>' : '') +
           (u.has ? '<div class="muted-text" style="font-size:11px">중고폰 ' + esc(u.model || '매입·매출') + '</div>' : '') +
-          (jt ? ' <span class="badge ' + (jt === '010' ? 'info' : jt === 'MNP' ? 'violet' : 'warn') + ' no-dot" style="font-size:10px">' + esc(jt) + '</span>' : '') + '</td>' +
+          (jt ? ' <span class="badge ' + (jt === '010' ? 'info' : jt === 'MNP' ? 'violet' : 'warn') + ' no-dot" style="font-size:10px">' + esc(jt) + '</span>' : '') +
+          (a.supportType ? ' <span class="badge ' + (a.supportType === '공시지원금' ? 'info' : 'ok') + ' no-dot" style="font-size:10px">' + (a.supportType === '공시지원금' ? '공시' : '선약') + '</span>' : '') + '</td>' +
         '<td data-label="요금제">' + esc(a.plan || '—') +
           (a.segment ? '<div class="muted-text" style="font-size:11px">' + segmentLabel(a.segment) + '</div>' : '') +
           (type === '무선'
@@ -614,7 +615,8 @@ function deviceOptionsHtml(selectedLabel) {
   const sel = String(selectedLabel || '');
   if (!list.length) return '<option value="">단가표에 등록된 단말기가 없습니다</option>';
   return list.map(function (d) {
-    return '<option value="' + esc(d.label) + '"' + (d.label === sel ? ' selected' : '') + '>' + esc(d.label) + '</option>';
+    const tail = d.priceKnown ? '' : ' · 출고가 미확인';
+    return '<option value="' + esc(d.label) + '"' + (d.label === sel ? ' selected' : '') + '>' + esc(d.label + tail) + '</option>';
   }).join('');
 }
 
@@ -626,14 +628,17 @@ function deviceDatalistHtml() {
   }).join('') + '</datalist>';
 }
 
-function openActivationForm(rec, type) {
+function openActivationForm(rec, type, presetCustomerId) {
   const a = rec || {};
   const month = App.polMonth || polMonth({});
   const segment = a.segment || planSegment(a.plan) || '';
   const joinType = JOIN_TYPES.indexOf(a.joinType) !== -1 ? a.joinType : '010';
   const deviceKind = a.deviceKind === '2nd' ? '2nd' : '단말';
+  const supportType = supportTypeOf(a) || SUPPORT_TYPES[0];
   const planKeep = planKeepOf(a);
-  const planBasis = PLAN_BASE_DAYS.indexOf(Number(a.planBasis)) !== -1 ? Number(a.planBasis) : 124;
+  const autoBasis = planBasisForSupport(supportType) || 124;
+  const planBasis = PLAN_BASE_DAYS.indexOf(Number(a.planBasis)) !== -1 ? Number(a.planBasis) : autoBasis;
+  const customerId = rec ? rec.customerId : (presetCustomerId || '');
   const changeDate = planKeep === '변경' ? planChangeDate(a.date || todayISO(), planBasis) : '';
   const devText = String(a.device || deviceLabel(a.petname, a.model) || '');
   const scoreManual = !!(rec && rec.scoreAuto !== true && (rec.score != null || rec.baseScore != null));
@@ -666,7 +671,23 @@ function openActivationForm(rec, type) {
 
         '<div data-act-panel="base">' +
           '<div class="form-grid">' +
-            '<label class="field"><span>고객 <em>*</em></span><select name="customerId" required>' + customerOptions(rec ? rec.customerId : '') + '</select></label>' +
+            '<label class="field"><span>고객 <em>*</em></span><select name="customerId" required>' + customerOptions(customerId) + '</select>' +
+              '<span class="hint">목록에 없으면 <button type="button" class="btn ghost small inline-btn" data-action="act-new-customer">+ 이 자리에서 새 고객 등록</button></span></label>' +
+          '</div>' +
+          '<div class="inline-new-customer" id="act-new-customer" hidden>' +
+            '<p class="section-label">신규 고객 등록 <span class="muted" style="font-weight:500">(개통 창을 닫지 않고 저장)</span></p>' +
+            '<div class="form-grid three">' +
+              '<label class="field"><span>이름 <em>*</em></span><input type="text" name="newCustomerName" autocomplete="off" placeholder="예) 김민수"></label>' +
+              '<label class="field"><span>연락처 <em>*</em></span><input type="tel" name="newCustomerPhone" autocomplete="off" placeholder="010-0000-0000"></label>' +
+              '<label class="field"><span>생년월일</span><input type="date" name="newCustomerBirth"></label>' +
+            '</div>' +
+            '<div class="row">' +
+              '<button type="button" class="btn primary small" data-action="act-save-customer">고객 저장</button>' +
+              '<button type="button" class="btn ghost small" data-action="act-cancel-customer">닫기</button>' +
+              '<span class="muted-text">저장하면 이 개통 건의 고객으로 바로 선택됩니다.</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="form-grid">' +
             '<label class="field"><span>단말기 빠른 선택 <span class="muted" style="font-weight:500">(정책·단가표)</span></span>' +
               '<select data-change="act-device-pick" aria-label="단말기 빠른 선택"><option value="">목록에서 선택</option>' + deviceOptionsHtml(devText) + '</select>' +
               '<span class="hint">고르면 단말기 칸에 ‘펫네임 (모델명)’으로 들어갑니다.</span></label>' +
@@ -696,6 +717,11 @@ function openActivationForm(rec, type) {
             '<label class="field"><span>가입유형</span><select name="joinType" data-live="act">' +
               JOIN_TYPES.map(function (j) { return '<option value="' + j + '"' + (j === joinType ? ' selected' : '') + '>' + j + '</option>'; }).join('') +
             '</select></label>' +
+            '<label class="field"><span>지원금 유형</span><select name="supportType" data-live="act">' +
+              SUPPORT_TYPES.map(function (s) {
+                return '<option value="' + esc(s) + '"' + (s === supportType ? ' selected' : '') + '>' + esc(SUPPORT_TYPE_LABEL[s] || s) + '</option>';
+              }).join('') +
+            '</select><span class="hint">공시지원금 = 단말할인 정책 · 선택약정 = 요금할인 정책이 기본 적용됩니다.</span></label>' +
             '<label class="field"><span>개통 유형</span><select name="deviceKind" data-live="act">' +
               [{ value: '단말', label: '단말 개통' }, { value: '2nd', label: '2nd Device' }].map(function (o) {
                 return '<option value="' + esc(o.value) + '"' + (o.value === deviceKind ? ' selected' : '') + '>' + esc(o.label) + '</option>';
@@ -709,12 +735,12 @@ function openActivationForm(rec, type) {
           '<div class="form-grid">' +
             '<label class="field"><span>유지 여부</span><select name="planKeep" data-live="act">' +
               PLAN_KEEP_OPTIONS.map(function (k) { return '<option value="' + k + '"' + (k === planKeep ? ' selected' : '') + '>' + k + '</option>'; }).join('') +
-            '</select><span class="hint">변경이면 개통일부터 124일·184일 뒤 변경 가능일을 계산합니다.</span></label>' +
+            '</select><span class="hint">변경이면 지원금 유형에 맞춰 기준일이 자동으로 잡힙니다(공시 184일 · 선택약정 124일).</span></label>' +
             '<label class="field" data-plan-basis' + (planKeep === '변경' ? '' : ' hidden') + '><span>변경 기준일</span>' +
               '<select name="planBasis" data-live="act">' +
                 '<option value="">기준 선택</option>' +
                 PLAN_BASE_DAYS.map(function (d) { return '<option value="' + d + '"' + (d === planBasis ? ' selected' : '') + '>' + d + '일</option>'; }).join('') +
-              '</select><span class="hint">개통일 + 기준일</span></label>' +
+              '</select><span class="hint">지원금 유형으로 자동 선택 · 직접 바꾸면 그 값이 우선입니다.</span></label>' +
             '<label class="field"><span>변경 가능일</span><span class="calc-value" id="act-change-date">' + (changeDate ? fmtDate(changeDate) + ' (' + fmtDow(changeDate) + ')' : '—') + '</span>' +
               '<span class="hint">요금제 유지/변경과 기준일로 자동 계산됩니다.</span></label>' +
           '</div>' +
@@ -742,6 +768,7 @@ function openActivationForm(rec, type) {
                 moneyFieldLive('고객결제', 'customerPay', a.customerPay, { placeholder: '250,000', hint: '고객수납·제휴카드·중고 할인' }) +
                 moneyFieldLive('할부금매장추가지원', 'storeExtraInstallment', a.storeExtraInstallment, { placeholder: '0' }) +
                 readOnlyField('할부원금 · 자동계산', 'act-principal', '출고가 − 공통 − 추가 − 고객결제 − 매장추가') +
+                '<p class="muted-text" id="act-list-price-note" style="grid-column:1/-1;margin:-4px 0 0">단말기를 고르면 모델 출고가가 자동으로 들어갑니다. 직접 고쳐도 됩니다.</p>' +
                 moneyFieldLive('유심비', 'usimFee', a.usimFee, { placeholder: '7,700' }) +
                 '<label class="field"><span>대납 / 송금</span><select name="payKind" data-live="act">' +
                   PAY_KINDS.map(function (k) { return '<option value="' + k + '"' + (k === payKind ? ' selected' : '') + '>' + (k === '없음' ? '없음 (미대납)' : k) + '</option>'; }).join('') +
@@ -760,9 +787,10 @@ function openActivationForm(rec, type) {
               '</div>' +
               '<p class="section-label">정책 · 리베 <span class="muted" style="font-weight:500">(한 건에 정책 8장까지)</span></p>' +
               '<div class="slot-tools">' +
-                '<button type="button" class="btn small primary" data-action="act-fill-all">조건에 맞는 정책 자동 넣기</button>' +
+                '<button type="button" class="btn small primary" data-action="act-fill-all">정책 자동 적용 (MRA-03 · MRA-01 · MRA-00-01)</button>' +
                 '<button type="button" class="btn ghost small" data-action="act-clear-slots">정책·리베 비우기</button>' +
               '</div>' +
+              '<p class="muted-text" id="act-auto-note">단말기 · 요금제 구간 · 가입유형 · 지원금 유형을 고르면 조건에 맞는 정책 단가가 기본으로 들어갑니다. 넣은 뒤에는 자유롭게 고치거나 지울 수 있습니다.</p>' +
               policySlotHtml(codes, rebates) +
             '</div>' +
             '<aside class="settle-aside">' +
@@ -794,9 +822,109 @@ function openActivationForm(rec, type) {
   openModal(body, { wide: true, focus: false });
   const form = document.querySelector('#modal form[data-form="ops-save"]');
   if (form) {
+    // 저장된 정책이 있는 건은 그 값을 그대로 두고, 새 건은 조건이 차면 기본 정책을 자동 적용합니다.
+    form.dataset.policyAuto = codes.some(function (c) { return !!c; }) ? 'manual' : '';
     actApplyPoints(form, false);
+    actFillListPrice(form, false);
+    if (form.dataset.policyAuto !== 'manual') actAutoPolicies(form, false);
     actRefresh(form, true);
   }
+}
+
+/* ------------------- 모델 출고가 자동 입력 ------------------- */
+function actFillListPrice(form, force) {
+  if (!form) return;
+  const devEl = form.querySelector('input[name="device"]');
+  const priceEl = form.querySelector('input[name="listPrice"]');
+  if (!devEl || !priceEl) return;
+  const label = String(devEl.value || '').trim();
+  const master = modelMasterEntry(label);
+  const price = master ? amountNum(master.listPrice) : 0;
+  const current = amountNum(priceEl.value);
+  const autoValue = amountNum(priceEl.dataset.autoValue || '');
+  // 사용자가 직접 고쳐 쓴 값은 건드리지 않고, 비었거나 자동으로 넣은 값일 때만 채웁니다.
+  if (!force && current && current !== autoValue) return;
+  if (price) {
+    priceEl.value = String(price);
+    priceEl.dataset.autoValue = String(price);
+  } else if (!current || current === autoValue) {
+    priceEl.value = '';
+    delete priceEl.dataset.autoValue;
+  }
+  const note = document.getElementById('act-list-price-note');
+  if (note) {
+    if (!label) note.textContent = '단말기를 고르면 모델 출고가가 자동으로 들어갑니다. 직접 고쳐도 됩니다.';
+    else if (price) note.textContent = '모델 출고가 ' + won(price) + ' 자동 입력 · ' + (master.priceSource || '') + ' (직접 고칠 수 있습니다)';
+    else note.textContent = '출고가 미확인 — 이 모델의 공식 출고가를 찾지 못했습니다. 직접 입력해 주세요.';
+  }
+}
+
+/* ------------------- 기본 정책 자동 적용 (MRA-03 → MRA-01 → MRA-00-01) ------------------- */
+/* 조건(단말기 · 구간 · 가입유형 · 지원금 유형)에 맞는 기본 정책과 단가 */
+function autoPolicyCandidates(segment, joinType, model, supportType) {
+  const month = App.polMonth || polMonth({});
+  return recommendPolicies(month, segment, joinType, model)
+    .filter(function (r) {
+      if (AUTO_POLICY_CODES.indexOf(r.policy.code) === -1) return false;
+      return policySupports(r.policy, supportType);
+    })
+    .sort(function (a, b) {
+      return AUTO_POLICY_CODES.indexOf(a.policy.code) - AUTO_POLICY_CODES.indexOf(b.policy.code);
+    });
+}
+
+function actAutoPolicies(form, force) {
+  if (!form) return null;
+  const note = document.getElementById('act-auto-note');
+  const v = actFormValues(form);
+  const setNote = function (html) { if (note) note.innerHTML = html; };
+  if (!conditionsReady(v)) {
+    setNote('단말기 · 요금제 구간 · 가입유형 · 지원금 유형을 모두 고르면 조건에 맞는 정책 단가가 기본으로 들어갑니다.');
+    return null;
+  }
+  if (!force && form.dataset.policyAuto === 'manual') {
+    setNote('<span class="badge info no-dot">직접 수정</span> 정책·리베를 직접 고친 상태입니다. [정책 자동 적용]을 누르면 기본값으로 다시 채웁니다.');
+    return null;
+  }
+  const list = autoPolicyCandidates(v.segment, v.joinType, v.model, v.supportType);
+  const selects = Array.prototype.slice.call(form.querySelectorAll('select[name^="policy"]'));
+  // 앞서 자동으로 넣었던 슬롯만 비우고(사용자가 넣은 다른 정책은 유지) 다시 채웁니다.
+  selects.forEach(function (sel) {
+    if (AUTO_POLICY_CODES.indexOf(sel.value) === -1) return;
+    const reb = form.querySelector('input[name="rebate' + sel.name.replace('policy', '') + '"]');
+    sel.value = '';
+    if (reb) { reb.value = ''; delete reb.dataset.auto; }
+  });
+  if (!list.length) {
+    form.dataset.policyAuto = 'filled';
+    setNote('조건에 맞는 기본 정책(MRA-03 · MRA-01 · MRA-00-01) 단가가 없습니다. 단가표를 확인하거나 [정책·단가]에서 입력해 주세요.');
+    return [];
+  }
+  list.slice(0, POLICY_SLOTS).forEach(function (r) {
+    const empty = selects.filter(function (s) { return !s.value; })[0];
+    if (!empty) return;
+    empty.value = r.policy.code;
+    const reb = form.querySelector('input[name="rebate' + empty.name.replace('policy', '') + '"]');
+    if (reb) { reb.value = String(amountNum(r.amount)); reb.dataset.auto = '1'; }
+  });
+  form.dataset.policyAuto = 'filled';
+  setNote('기본 적용 · ' + list.map(function (r) {
+    return esc(r.policy.code) + ' ' + Number(r.amount).toLocaleString('ko-KR') + '원';
+  }).join(' + ') + ' <span class="muted">(' + segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' · ' + esc(v.supportType) + ')</span> — 필요 없는 정책은 빼거나 금액을 고치세요.');
+  return list;
+}
+
+/* 지원금 유형이 바뀌면 사용자가 직접 고르지 않은 기준일을 자동으로 맞춥니다. */
+function actBasisAuto(form, force) {
+  if (!form) return;
+  const sel = form.querySelector('select[name="planBasis"]');
+  const keepEl = form.querySelector('select[name="planKeep"]');
+  const stEl = form.querySelector('select[name="supportType"]');
+  if (!sel || !keepEl) return;
+  const want = planBasisForSupport(stEl ? stEl.value : '');
+  if (!want) return;
+  if (!force && sel.dataset.manual === '1') return;
+  sel.value = String(want);
 }
 
 /* ---- 모달 실시간 계산 ---- */
@@ -827,6 +955,8 @@ function actFormValues(form) {
   rec.petname = petname;
   rec.plan = String(fd.get('plan') || '');
   rec.joinType = String(fd.get('joinType') || '010');
+  const stRaw = String(fd.get('supportType') || '');
+  rec.supportType = SUPPORT_TYPES.indexOf(stRaw) !== -1 ? stRaw : SUPPORT_TYPES[0];
   rec.deviceKind = String(fd.get('deviceKind') || '단말') === '2nd' ? '2nd' : '단말';
   rec.school = !!fd.get('school');
   rec.planKeep = String(fd.get('planKeep') || '유지') === '변경' ? '변경' : '유지';
@@ -1008,6 +1138,7 @@ ACTIONS['act-fill'] = function (el) {
   const form = el.closest('form[data-form="ops-save"]');
   if (!form) return;
   fillSlot(form, el.dataset.code, el.dataset.amount);
+  form.dataset.policyAuto = 'manual';
   actRefresh(form, false);
   actRefresh(form, true);
 };
@@ -1015,21 +1146,23 @@ ACTIONS['act-fill-all'] = function (el) {
   const form = el.closest('form[data-form="ops-save"]');
   if (!form) return;
   const v = actFormValues(form);
-  if (!v.segment || !v.model) { toast('모델명과 요금제 구간을 먼저 입력해 주세요.', 'error'); return; }
-  const list = recommendPolicies(App.polMonth || polMonth({}), v.segment, v.joinType, v.model);
-  if (!list.length) { toast('조건에 맞는 정책 단가가 없습니다.', 'error'); return; }
+  if (!v.segment || !v.model) { toast('단말기와 요금제 구간을 먼저 입력해 주세요.', 'error'); return; }
+  const list = autoPolicyCandidates(v.segment, v.joinType, v.model, v.supportType);
   form.querySelectorAll('input[name^="rebate"]').forEach(function (inp) { inp.value = ''; });
   form.querySelectorAll('select[name^="policy"]').forEach(function (sel) { sel.value = ''; });
-  list.slice(0, POLICY_SLOTS).forEach(function (r) { fillSlot(form, r.policy.code, r.amount); });
+  form.dataset.policyAuto = '';
+  const applied = actAutoPolicies(form, true);
   actRefresh(form, false);
   actRefresh(form, true);
-  toast(list.length + '개 정책을 넣었습니다. 필요 없는 정책은 빼 주세요.', 'ok');
+  if (list.length) toast(applied.length + '개 기본 정책을 넣었습니다. 필요 없는 정책은 빼 주세요.', 'ok');
+  else toast('이 모델·구간에 맞는 기본 정책 단가가 없습니다. 단가표를 확인해 주세요.', 'error');
 };
 ACTIONS['act-clear-slots'] = function (el) {
   const form = el.closest('form[data-form="ops-save"]');
   if (!form) return;
-  form.querySelectorAll('input[name^="rebate"]').forEach(function (inp) { inp.value = ''; });
+  form.querySelectorAll('input[name^="rebate"]').forEach(function (inp) { inp.value = ''; delete inp.dataset.auto; });
   form.querySelectorAll('select[name^="policy"]').forEach(function (sel) { sel.value = ''; });
+  form.dataset.policyAuto = 'manual';
   actRefresh(form, false);
 };
 
@@ -1043,7 +1176,52 @@ ACTIONS['act-tab'] = function (el) {
   form.querySelectorAll('.modal-tabs .tab').forEach(function (t) {
     t.classList.toggle('active', t.getAttribute('data-tab') === tab);
   });
-  if (tab === 'money') actRefresh(form, true);
+  if (tab === 'money') {
+    const v = actFormValues(form);
+    if (v.segment && v.model && form.dataset.policyAuto !== 'manual') actAutoPolicies(form, false);
+    actRefresh(form, true);
+  } else if (tab === 'plan') {
+    actBasisAuto(form, false);
+  }
+};
+
+/* -------- 개통 창 안에서 바로 신규 고객 등록 (창을 닫지 않음) -------- */
+ACTIONS['act-new-customer'] = function (el) {
+  const form = el.closest('form[data-form="ops-save"]');
+  const box = form ? form.querySelector('#act-new-customer') : document.getElementById('act-new-customer');
+  if (!box) return;
+  box.hidden = false;
+  const input = box.querySelector('input[name="newCustomerName"]');
+  if (input) setTimeout(function () { try { input.focus({ preventScroll: true }); } catch (e) { try { input.focus(); } catch (e2) {} } }, 20);
+};
+ACTIONS['act-cancel-customer'] = function (el) {
+  const form = el.closest('form[data-form="ops-save"]');
+  const box = form ? form.querySelector('#act-new-customer') : null;
+  if (box) box.hidden = true;
+};
+ACTIONS['act-save-customer'] = function (el) {
+  const form = el.closest('form[data-form="ops-save"]');
+  if (!form) return;
+  const box = form.querySelector('#act-new-customer');
+  if (!box) return;
+  const valOf = function (n) {
+    const input = box.querySelector('input[name="' + n + '"]');
+    return input ? String(input.value || '').trim() : '';
+  };
+  const name = valOf('newCustomerName');
+  const phone = valOf('newCustomerPhone');
+  if (!name || !phone) { toast('이름과 연락처는 꼭 필요합니다.', 'error'); return; }
+  const rec = createCustomerRecord({ name: name, phone: phone, birth: valOf('newCustomerBirth') });
+  if (!rec) return;
+  const sel = form.querySelector('select[name="customerId"]');
+  if (sel) sel.innerHTML = customerOptions(rec.id);
+  box.hidden = true;
+  ['newCustomerName', 'newCustomerPhone', 'newCustomerBirth'].forEach(function (n) {
+    const input = box.querySelector('input[name="' + n + '"]');
+    if (input) input.value = '';
+  });
+  persist(true);
+  toast(rec.name + ' 고객을 등록하고 이 개통 건의 고객으로 선택했습니다.', 'ok');
 };
 
 ACTIONS['act-recalc-points'] = function (el) {
@@ -1064,7 +1242,11 @@ CHANGES['act-device-pick'] = function (el) {
   if (devEl) devEl.value = el.value;
   if (modelEl) modelEl.value = parsed.model;
   if (petEl) petEl.value = parsed.petname;
+  const priceEl = form.querySelector('input[name="listPrice"]');
+  if (priceEl) { priceEl.value = ''; delete priceEl.dataset.autoValue; }
+  actFillListPrice(form, true);
   actApplyPoints(form, false);
+  if (form.dataset.policyAuto !== 'manual') actAutoPolicies(form, false);
   actRefresh(form, true);
 };
 
@@ -1085,6 +1267,7 @@ LIVES['act'] = function (el) {
     const petEl = form.querySelector('input[name="petname"]');
     if (modelEl && parsed.model) modelEl.value = parsed.model;
     if (petEl && parsed.petname) petEl.value = parsed.petname;
+    actFillListPrice(form, false);
   }
   if (name === 'plan') {
     const seg = planSegment(el.value);
@@ -1092,20 +1275,31 @@ LIVES['act'] = function (el) {
     if (seg && segSel && !segSel.dataset.touched) segSel.value = seg;
   }
   if (name === 'segment') el.dataset.touched = '1';
-  if (name === 'planKeep') actTogglePlanBasis(form, el.value === '변경');
-  if (/^policy\d+$/.test(name) && el.value) {
-    // 정책을 고르면 그 정책의 단가를 리베 칸에 자동으로 넣습니다. (이미 값이 있으면 그대로)
-    const idx = name.replace('policy', '');
-    const reb = form.querySelector('input[name="rebate' + idx + '"]');
-    const v = actFormValues(form);
-    if (reb && !amountNum(reb.value) && v.model && v.segment) {
-      const row = unitRowFor(App.polMonth || polMonth({}), el.value, v.segment, v.model);
-      if (row) reb.value = String(unitValue(row, v.joinType));
+  if (name === 'planKeep') {
+    actTogglePlanBasis(form, el.value === '변경');
+    if (el.value === '변경') actBasisAuto(form, true);
+  }
+  if (name === 'planBasis') el.dataset.manual = '1';
+  if (name === 'supportType') actBasisAuto(form, false);
+  if (/^rebate\d+$/.test(name)) form.dataset.policyAuto = 'manual';
+  if (/^policy\d+$/.test(name)) {
+    if (el.value) {
+      form.dataset.policyAuto = 'manual';
+      // 정책을 고르면 그 정책의 단가를 리베 칸에 자동으로 넣습니다. (이미 값이 있으면 그대로)
+      const idx = name.replace('policy', '');
+      const reb = form.querySelector('input[name="rebate' + idx + '"]');
+      const v = actFormValues(form);
+      if (reb && !amountNum(reb.value) && v.model && v.segment) {
+        const row = unitRowFor(App.polMonth || polMonth({}), el.value, v.segment, v.model);
+        if (row) reb.value = String(unitValue(row, v.joinType));
+      }
     }
   }
-  const scoreFields = ['plan', 'segment', 'device', 'model', 'petname', 'joinType', 'deviceKind', 'school'];
+  const scoreFields = ['plan', 'segment', 'device', 'model', 'petname', 'joinType', 'deviceKind', 'school', 'supportType'];
   if (scoreFields.indexOf(name) !== -1) actApplyPoints(form, false);
-  const needsReco = ['plan', 'model', 'joinType', 'segment', 'device', 'petname'].indexOf(name) !== -1;
+  const autoFields = ['plan', 'segment', 'device', 'model', 'petname', 'joinType', 'supportType', 'deviceKind'];
+  if (autoFields.indexOf(name) !== -1 && form.dataset.policyAuto !== 'manual') actAutoPolicies(form, false);
+  const needsReco = ['plan', 'model', 'joinType', 'segment', 'device', 'petname', 'supportType'].indexOf(name) !== -1;
   actRefresh(form, needsReco);
 };
 
@@ -1157,11 +1351,15 @@ function activationPayloadOf(fd, type) {
   const segment = String(fd.get('segment') || '') || planSegment(plan);
   const jt = String(fd.get('joinType') || '');
   const joinType = JOIN_TYPES.indexOf(jt) !== -1 ? jt : '010';
+  const stRaw = String(fd.get('supportType') || '');
+  const supportType = SUPPORT_TYPES.indexOf(stRaw) !== -1 ? stRaw : SUPPORT_TYPES[0];
   const deviceKind = String(fd.get('deviceKind') || '단말') === '2nd' ? '2nd' : '단말';
   const school = !!fd.get('school');
   const planKeep = String(fd.get('planKeep') || '유지') === '변경' ? '변경' : '유지';
   const basisRaw = Number(String(fd.get('planBasis') || ''));
-  const planBasis = planKeep === '변경' && PLAN_BASE_DAYS.indexOf(basisRaw) !== -1 ? basisRaw : 0;
+  let planBasis = planKeep === '변경' && PLAN_BASE_DAYS.indexOf(basisRaw) !== -1 ? basisRaw : 0;
+  // 기준일을 고르지 않았으면 지원금 유형으로 잡습니다. (공시 184 · 선택약정 124)
+  if (!planBasis && planKeep === '변경') planBasis = planBasisForSupport(supportType);
   const date = String(fd.get('date') || todayISO());
   const rebates = [];
   const codes = [];
@@ -1182,7 +1380,7 @@ function activationPayloadOf(fd, type) {
     customerId: String(fd.get('customerId') || ''),
     type: type,
     device: device, model: model, petname: petname,
-    plan: plan, segment: segment, joinType: joinType, deviceKind: deviceKind, school: school,
+    plan: plan, segment: segment, joinType: joinType, supportType: supportType, deviceKind: deviceKind, school: school,
     planKeep: planKeep,
     planBasis: planBasis ? String(planBasis) : '',
     planChangeDate: planBasis ? planChangeDate(date, planBasis) : '',
@@ -1191,7 +1389,7 @@ function activationPayloadOf(fd, type) {
     status: String(fd.get('status') || '개통완료'),
     seller: String(fd.get('seller') || '').trim(),
     memo: String(fd.get('memo') || '').trim(),
-    listPrice: amountNum(fd.get('listPrice')),
+    listPrice: amountNum(fd.get('listPrice')) || deviceListPrice(device || deviceLabel(petname, model)),
     commonSupport: amountNum(fd.get('commonSupport')),
     extraSupport: amountNum(fd.get('extraSupport')),
     customerPay: amountNum(fd.get('customerPay')),
@@ -1352,7 +1550,7 @@ ACTIONS['ops-export'] = function (el) {
 
 function exportActivationsCSV(type, list) {
   const head = [
-    '개통일', '구분', '점수', '기본점수', '가점', '판매자', '고객명', '연락처', '통신사', '단말기', '모델명', '펫네임', '가입유형', '개통유형',
+    '개통일', '구분', '점수', '기본점수', '가점', '판매자', '고객명', '연락처', '통신사', '단말기', '모델명', '펫네임', '가입유형', '지원금유형', '개통유형',
     '요금제', '요금제구간', '요금제유지여부', '요금제기준일', '요금제변경가능일',
     '출고가', '공통지원금', '추가지원금', '고객결제', '할부금매장추가지원', '할부원금',
     '유심비', '대납송금구분', '대납송금금액',
@@ -1372,6 +1570,7 @@ function exportActivationsCSV(type, list) {
     const row = [
       a.date || '', a.type || '', actTotalScore(a), actBaseScore(a), actBonusScore(a), a.seller || '', customerName(a.customerId),
       formatPhone(c.phone || a.number || ''), c.carrier || '', a.device || '', a.model || '', a.petname || '', a.joinType || '',
+      a.supportType || '',
       a.deviceKind === '2nd' ? '2nd Device' : '단말',
       a.plan || '', a.segment ? segmentLabel(a.segment) : '', keep.keep, keep.keep === '변경' ? keep.basis + '일' : '', keep.date || '',
       amountNum(a.listPrice), amountNum(a.commonSupport), amountNum(a.extraSupport), amountNum(a.customerPay),

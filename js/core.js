@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 4;
+const APP_VERSION = 5;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -201,6 +201,14 @@ const PLAN_KEEP_OPTIONS = ['유지', '변경'];
 const PLAN_BASE_DAYS = [124, 184];
 const PAY_KINDS = ['없음', '대납', '송금'];
 const DEVICE_KINDS = ['단말', '2nd']; // 단말 개통 / 2nd Device
+/* 지원금 유형 — 정책의 지원금유형(단말할인 = 공시지원금, 요금할인 = 선택약정)과 이어집니다. */
+const SUPPORT_TYPES = ['공시지원금', '선택약정'];
+const SUPPORT_TYPE_LABEL = { '공시지원금': '공시지원금', '선택약정': '선택약정(요금할인)' };
+const SUPPORT_TYPE_POLICY = { '공시지원금': '단말할인', '선택약정': '요금할인' };
+/* 요금제 변경 기준일 — 공시지원금 184일 · 선택약정 124일 (사용자가 바꿀 수 있음) */
+const PLAN_BASIS_BY_SUPPORT = { '공시지원금': 184, '선택약정': 124 };
+/* 개통 등록에서 기본으로 자동 적용하는 정책 (앞에 있는 것부터) */
+const AUTO_POLICY_CODES = ['MRA-03', 'MRA-01', 'MRA-00-01'];
 const POLICY_CONTRACTS = ['12', '24', '12/24', '무약정'];
 const POLICY_SUPPORTS = ['단말할인', '요금할인', '단말할인+요금할인'];
 
@@ -280,6 +288,26 @@ function planOutOfTarget(plan) {
   if (!hit) return false;
   return PLAN_OUT_OF_TARGET.indexOf(hit) !== -1;
 }
+function supportTypeOf(rec) {
+  const v = String((rec && rec.supportType) || '');
+  return SUPPORT_TYPES.indexOf(v) !== -1 ? v : '';
+}
+function supportTypePolicyWord(v) { return SUPPORT_TYPE_POLICY[v] || ''; }
+function planBasisForSupport(v) { return PLAN_BASIS_BY_SUPPORT[v] || 0; }
+/* 정책이 이 지원금 유형을 받는지 (단말할인+요금할인 정책은 둘 다 받습니다) */
+function policySupports(policy, supportType) {
+  const word = supportTypePolicyWord(supportType);
+  if (!word) return true;
+  const types = Array.isArray(policy && policy.supportTypes) ? policy.supportTypes : [];
+  if (!types.length) return true;
+  return types.some(function (t) { return String(t).indexOf(word) !== -1; });
+}
+/* 요금제 이름·가입유형·지원금유형·구간이 모두 정해졌는지 */
+function conditionsReady(rec) {
+  rec = rec || {};
+  return !!(String(rec.device || '').trim() && rec.segment && JOIN_TYPES.indexOf(rec.joinType) !== -1 && supportTypeOf(rec));
+}
+
 /* 금액 칸 값: 쉼표·공백·'-' 등을 버리고 숫자만 읽습니다. */
 function amountNum(v) {
   const s = String(v == null ? '' : v).replace(/,/g, '').replace(/[^\d-]/g, '');
@@ -396,24 +424,68 @@ function deviceLabel(petname, model) {
   if (p && m) return p + ' (' + m + ')';
   return p || m;
 }
-/* 정책·단가표에 등록된 단말기 목록 (모델명·펫네임) */
+/* 모델 마스터 (출고가·출처) */
+function modelMasterOf() {
+  return DB && Array.isArray(DB.modelMaster) ? DB.modelMaster : [];
+}
+function modelMasterEntry(modelOrLabel) {
+  const raw = String(modelOrLabel == null ? '' : modelOrLabel).trim();
+  if (!raw) return null;
+  const parsed = parseDeviceLabel(raw);
+  const cands = [parsed.model, parsed.petname, raw]
+    .map(function (v) { return String(v || '').trim().toUpperCase(); })
+    .filter(Boolean);
+  const list = modelMasterOf();
+  for (let i = 0; i < list.length; i += 1) {
+    const m = list[i];
+    if (!m) continue;
+    const model = String(m.model || '').trim().toUpperCase();
+    const petname = String(m.petname || '').trim().toUpperCase();
+    if ((model && cands.indexOf(model) !== -1) || (petname && cands.indexOf(petname) !== -1)) return m;
+  }
+  return null;
+}
+function deviceListPrice(modelOrLabel) {
+  const m = modelMasterEntry(modelOrLabel);
+  return m ? amountNum(m.listPrice) : 0;
+}
+/* 단가표에 등록된 단말기 + 모델 마스터의 단말기 목록 (모델명·펫네임·출고가) */
 function deviceCatalog() {
   const map = {};
+  const put = function (model, petname) {
+    const key = (model || petname).toUpperCase();
+    if (!map[key]) map[key] = { model: model, petname: petname, label: deviceLabel(petname, model), months: {}, hasPrice: false };
+    else if (!map[key].petname && petname) { map[key].petname = petname; map[key].label = deviceLabel(petname, model); }
+    return map[key];
+  };
   (DB && Array.isArray(DB.unitPrices) ? DB.unitPrices : []).forEach(function (r) {
     if (!r) return;
     const model = String(r.model || '').trim();
     const petname = String(r.petname || '').trim();
     if (!model && !petname) return;
-    const key = (model || petname).toUpperCase();
-    if (!map[key]) map[key] = { model: model, petname: petname, label: deviceLabel(petname, model), months: {} };
-    else if (!map[key].petname && petname) { map[key].petname = petname; map[key].label = deviceLabel(petname, model); }
-    if (r.month) map[key].months[r.month] = true;
+    const d = put(model, petname);
+    if (r.month) d.months[r.month] = true;
+    if (!r.disabled && (amountNum(r.p010) || amountNum(r.mnp) || amountNum(r.change))) d.hasPrice = true;
   });
-  return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) {
+  modelMasterOf().forEach(function (m) {
+    if (!m) return;
+    const model = String(m.model || '').trim();
+    const petname = String(m.petname || '').trim();
+    if (!model && !petname) return;
+    put(model, petname);
+  });
+  return Object.keys(map).map(function (k) {
+    const d = map[k];
+    const mm = modelMasterEntry(d.model || d.petname);
+    d.listPrice = mm ? amountNum(mm.listPrice) : 0;
+    d.priceKnown = !!(mm && amountNum(mm.listPrice));
+    d.priceSource = mm ? String(mm.priceSource || '') : '';
+    return d;
+  }).sort(function (a, b) {
     return a.label.localeCompare(b.label, 'ko');
   });
 }
-/* 요금제 유지/변경 · 변경 가능일(개통일 + 124/184일) */
+/* 요금제 변경 가능일(개통일 + 124/184일) */
 function planChangeDate(dateISO, basis) {
   const days = Number(basis);
   if (!dateISO || PLAN_BASE_DAYS.indexOf(days) === -1) return '';
@@ -425,7 +497,9 @@ function planKeepOf(a) {
 function planChangeInfo(a) {
   a = a || {};
   const keep = planKeepOf(a);
-  const basis = PLAN_BASE_DAYS.indexOf(Number(a.planBasis)) !== -1 ? Number(a.planBasis) : 0;
+  let basis = PLAN_BASE_DAYS.indexOf(Number(a.planBasis)) !== -1 ? Number(a.planBasis) : 0;
+  // 기준일을 고르지 않은 건은 지원금 유형으로 계산합니다. (공시 184 · 선택약정 124)
+  if (!basis && keep === '변경' && supportTypeOf(a)) basis = planBasisForSupport(supportTypeOf(a));
   const date = keep === '변경' ? (a.planChangeDate || planChangeDate(a.date, basis)) : '';
   return { keep: keep, basis: basis, date: date };
 }
@@ -610,6 +684,8 @@ function blankDB() {
     events: [],
     policies: [],
     unitPrices: [],
+    modelMaster: [],
+    unitSeedVersion: 0,
     settings: { taxRate: TAX_RATE_DEFAULT },
     policySeeded: false,
     alertState: {},
@@ -653,6 +729,8 @@ function migrate(raw) {
     installDemoPolicies(out);
     out.policySeeded = true;
   }
+  ensureModelMaster(out);
+  ensurePolicyUnitSeed(out, false);
   if (!out.alertState || typeof out.alertState !== 'object' || Array.isArray(out.alertState)) out.alertState = {};
   const settings = out.alertSettings && typeof out.alertSettings === 'object' ? out.alertSettings : {};
   out.alertSettings = {
@@ -854,12 +932,15 @@ function seedData() {
     events: events,
     policies: [],
     unitPrices: [],
+    modelMaster: [],
+    unitSeedVersion: 0,
     settings: { taxRate: TAX_RATE_DEFAULT },
     policySeeded: true,
     alertState: {},
     alertSettings: { enabled: true, times: ALERT_TIMES.slice() }
   };
   installDemoPolicies(db);
+  ensureModelMaster(db);
   return db;
 }
 
@@ -878,23 +959,76 @@ const DEMO_POLICIES = [
   { code: '2611-서부-소매-02-01', name: '초이스 더블 패키지 (제휴카드)', channel: '소매', contract: '24', supportTypes: ['단말할인', '요금할인'],
     guide: '제휴카드 발급을 함께 진행한 건에 지급됩니다. 2026-11-30까지 운영하는 한시 정책입니다.' }
 ];
-const DEMO_MODELS = [
-  ['SM-S942N', '갤럭시 S26', 0],
-  ['SM-F971N', '갤럭시 Z Fold8', -15000],
-  ['SM-A166N', '갤럭시 A16', -45000],
-  ['SM-S731N', '갤럭시 S25 FE', -60000],
-  ['SM-S931N', '갤럭시 S25', -90000],
-  ['AIP16E', '아이폰 16e', -105000]
+/*
+ * 모델 마스터 — 출고가는 공식(제조사·통신사) 자료로 확인한 값만 넣습니다.
+ * 확인하지 못한 모델은 listPrice 0 = 화면에서 ‘출고가 미확인’으로 표시됩니다.
+ */
+const MODEL_MASTER = [
+  { model: 'SM-S942N', petname: '갤럭시 S26', listPrice: 1254000, priceSource: '삼성전자 뉴스룸 출시가·통신사 출고가 256GB (2026-10-01 삼성닷컴 기준가 1,403,600원)' },
+  { model: 'SM-F971N', petname: '갤럭시 Z Fold8', listPrice: 2278100, priceSource: '삼성 공식 판매가·유통 정상가 256GB (2026-11)' },
+  { model: 'SM-A166N', petname: '갤럭시 A16', listPrice: 0, priceSource: '출고가 미확인 (A16 LTE SM-A165N은 319,000원 — 모델 코드가 달라 확인 필요)' },
+  { model: 'SM-S731N', petname: '갤럭시 S25 FE', listPrice: 946000, priceSource: '삼성전자 뉴스룸 256GB (2025-09-18)' },
+  { model: 'SM-S931N', petname: '갤럭시 S25', listPrice: 1155000, priceSource: '삼성전자 뉴스룸 256GB (2025-01-22)' },
+  { model: 'AIP16E', petname: '아이폰 16e', listPrice: 990000, priceSource: 'Apple 뉴스룸 128GB (2025-02-19)' },
+  { model: 'AIP17P', petname: '아이폰 17 프로', listPrice: 1782000, priceSource: 'Apple·통신사 공식가 256GB' },
+  { model: 'AIP17', petname: '아이폰 17', listPrice: 1450000, priceSource: 'Apple 공식가 256GB (2026-09 인상 후)' },
+  { model: 'AIP17PM', petname: '아이폰 17 프로 맥스', listPrice: 1980000, priceSource: '통신사 시세표 출고가 256GB (2026-11-15)' },
+  { model: 'AIP17E', petname: '아이폰 17e', listPrice: 1150000, priceSource: 'Apple 공식가 256GB (2026-09 인상 후)' },
+  { model: 'AIP-AIR', petname: '아이폰 에어', listPrice: 1790000, priceSource: 'Apple 공식가 256GB (2026-09 인상 후)' },
+  { model: 'AIP18P', petname: '아이폰 18 프로', listPrice: 1990000, priceSource: '출시 보도 기준 256GB 199만원부터 (2026-09)' },
+  { model: 'SM-L705N', petname: '갤럭시 워치8', listPrice: 899800, priceSource: 'T 다이렉트샵 갤럭시 워치 울트라 47mm(2025) SM-L705N 출고가' }
 ];
-const DEMO_SEG_BASE = {
-  '120K': [280000, 270000, 260000],
-  '110K': [280000, 270000, 260000],
-  '90K': [240000, 230000, 220000],
-  '69K': [200000, 190000, 180000],
-  '61K': [120000, 110000, 100000],
-  '55K': [120000, 110000, 100000],
-  '37K': [120000, 110000, 100000]
+
+/*
+ * telnara-SC `#policies` (2026-11 · 체험계정 91275759) 화면에서 직접 읽은 **실제 단가**입니다.
+ *   · 빠른 정책 조회기 → 모델 선택 → 각 정책 카드의 「요금제별 단가표」
+ *   · 구간 순서 = SEGMENT_KEYS (120K · 110K · 90K · 69K · 61K · 55K · 37K), 각 [010, MNP, 기변]
+ *   · MRA-01 은 화면 표시값 그대로(‘원 단가 − 40,000’ 반영된 금액)입니다.
+ *   · 이 달 정책표에 없는 모델·구간은 추정하지 않고 비워 두었습니다.
+ */
+const POLICY_UNIT_SEED_VERSION = 1;
+const POLICY_UNIT_SEED = {
+  'SM-S942N': { petname: '갤럭시 S26', policies: {
+    'MRA-03': [[280000, 270000, 260000], [280000, 270000, 260000], [240000, 230000, 220000], [200000, 190000, 180000], [120000, 110000, 100000], [120000, 110000, 100000], [120000, 110000, 100000]],
+    'MRA-01': [[80000, 80000, 70000], [80000, 80000, 70000], [60000, 60000, 50000], [40000, 40000, 30000], [0, 0, -10000], [0, 0, -10000], [0, 0, -10000]],
+    'MRA-00-01': [[50000, 40000, 30000], [50000, 40000, 30000], [40000, 30000, 20000], [30000, 20000, 10000], [20000, 10000, 0], [20000, 10000, 0], [20000, 10000, 0]]
+  } },
+  'SM-F971N': { petname: '갤럭시 Z Fold8', policies: {
+    'MRA-03': [[265000, 255000, 245000], [265000, 255000, 245000], [225000, 215000, 205000], [185000, 175000, 165000], [105000, 95000, 85000], [105000, 95000, 85000], [105000, 95000, 85000]],
+    'MRA-00-01': [[35000, 25000, 15000], [35000, 25000, 15000], [25000, 15000, 5000], [15000, 5000, 0], [5000, 0, 0], [5000, 0, 0], [5000, 0, 0]],
+    'MRA-04': [[0, 0, 0], [0, 0, 0], [135000, 125000, 115000], [75000, 65000, 55000], [35000, 25000, 15000], [35000, 25000, 15000], [35000, 25000, 15000]]
+  } },
+  'SM-A166N': { petname: '갤럭시 A16', policies: {
+    'MRA-03': [[235000, 225000, 215000], [235000, 225000, 215000], [195000, 185000, 175000], [155000, 145000, 135000], [75000, 65000, 55000], [75000, 65000, 55000], [75000, 65000, 55000]],
+    'MRA-01': [[35000, 35000, 25000], [35000, 35000, 25000], [15000, 15000, 5000], [-5000, -5000, -15000], [-40000, -30000, -30000], [-40000, -30000, -30000], [-40000, -30000, -30000]],
+    'MRA-00-01': [[5000, 0, 0], [5000, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  } },
+  'SM-S731N': { petname: '갤럭시 S25 FE', policies: {
+    'MRA-03': [[220000, 210000, 200000], [220000, 210000, 200000], [180000, 170000, 160000], [140000, 130000, 120000], [60000, 50000, 40000], [60000, 50000, 40000], [60000, 50000, 40000]],
+    'MRA-00-01': [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
+    'MRA-04': [[0, 0, 0], [0, 0, 0], [90000, 80000, 70000], [30000, 20000, 10000], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  } },
+  'SM-S931N': { petname: '갤럭시 S25', policies: {
+    'MRA-03': [[190000, 180000, 170000], [190000, 180000, 170000], [150000, 140000, 130000], [110000, 100000, 90000], [30000, 20000, 10000], [30000, 20000, 10000], [30000, 20000, 10000]],
+    'MRA-01': [[-10000, -10000, -20000], [-10000, -10000, -20000], [-30000, -30000, -30000], [-40000, -30000, -30000], [-40000, -30000, -30000], [-40000, -30000, -30000], [-40000, -30000, -30000]],
+    'MRA-00-01': [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  } },
+  'AIP16E': { petname: '아이폰 16e', policies: {
+    'MRA-03': [[175000, 165000, 155000], [175000, 165000, 155000], [135000, 125000, 115000], [95000, 85000, 75000], [15000, 5000, 0], [15000, 5000, 0], [15000, 5000, 0]],
+    'MRA-00-01': [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
+    'MRA-04': [[0, 0, 0], [0, 0, 0], [45000, 35000, 25000], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  } },
+  'AIP17P': { petname: '아이폰 17 프로', policies: {
+    'MRA-01': [[50000, 50000, 40000], [50000, 50000, 40000], [30000, 30000, 20000], [10000, 10000, 0], [-30000, -30000, -30000], [-30000, -30000, -30000], [-30000, -30000, -30000]],
+    'MRA-04': [[0, 0, 0], [0, 0, 0], [120000, 110000, 100000], [60000, 50000, 40000], [20000, 10000, 0], [20000, 10000, 0], [20000, 10000, 0]]
+  } },
+  'SM-L705N': { petname: '갤럭시 워치8', policies: {
+    'MRA-01': [[5000, 5000, -5000], [5000, 5000, -5000], [-15000, -15000, -25000], [-35000, -30000, -30000], [-40000, -30000, -30000], [-40000, -30000, -30000], [-40000, -30000, -30000]],
+    'MRA-04': [[0, 0, 0], [0, 0, 0], [75000, 65000, 55000], [15000, 5000, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  } }
 };
+/* 이 달 정책표에 단가가 없어 ‘미운영’으로 비워 두는 모델 (모델 마스터에는 올려 둡니다) */
+const UNPRICED_MODELS = ['AIP17', 'AIP17PM', 'AIP17E', 'AIP-AIR', 'AIP18P'];
 
 /* 예시 정책·단가를 DB에 채웁니다. (이미 있으면 건드리지 않음) */
 function installDemoPolicies(db) {
@@ -918,34 +1052,97 @@ function installDemoPolicies(db) {
       createdAt: now, updatedAt: now, demo: true
     });
   });
+  ensurePolicyUnitSeed(db, true);
+}
 
-  const pushRow = function (code, segment, model, petname, vals) {
-    db.unitPrices.push({
-      id: 'up-' + code + '-' + segment + '-' + model,
-      month: month, code: code, segment: segment, model: model, petname: petname,
-      p010: vals[0], mnp: vals[1], change: vals[2], disabled: false, demo: true
+/*
+ * 실제 단가 시드를 DB에 채웁니다.
+ *   · 이미 있는 행(같은 달·정책·구간·모델)은 절대 덮어쓰지 않습니다. → 사용자가 고친 단가가 남습니다.
+ *   · 기본 정책(MRA-03 · MRA-01 · MRA-00-01)이 없을 때만 새로 넣습니다.
+ *   · 한 번 채우면 unitSeedVersion 으로 다시 채우지 않습니다.
+ */
+function ensurePolicyUnitSeed(db, demoRows) {
+  db = db || DB;
+  if (!db) return 0;
+  if (Number(db.unitSeedVersion || 0) >= POLICY_UNIT_SEED_VERSION) return 0;
+  const month = monthKey(todayISO());
+  const now = new Date().toISOString();
+  if (!Array.isArray(db.policies)) db.policies = [];
+  if (!Array.isArray(db.unitPrices)) db.unitPrices = [];
+
+  DEMO_POLICIES.forEach(function (p) {
+    if (db.policies.some(function (x) { return x && x.code === p.code; })) return;
+    db.policies.push({
+      id: 'pol-' + p.code, code: p.code, name: p.name, channel: p.channel,
+      startDate: p.code === '2611-서부-소매-02-01' ? '2026-11-24' : month + '-01',
+      endDate: p.code === '2611-서부-소매-02-01' ? '2026-11-30' : '',
+      joinTypes: p.code === '2611-서부-소매-02-01' ? ['MNP', '기변'] : ['010', 'MNP', '기변'],
+      contract: p.contract, supportTypes: p.supportTypes, planLimit: '', confirmCondition: '',
+      guide: p.guide, extraSupportTiers: [], order: (db.policies.length || 0) + 1,
+      createdAt: now, updatedAt: now, demo: demoRows === true, source: 'telnara-2026-11'
+    });
+  });
+
+  const byKey = {};
+  db.unitPrices.forEach(function (r) {
+    if (!r) return;
+    byKey[[r.month, r.code, r.segment, String(r.model || '').toUpperCase()].join('|')] = r;
+  });
+  let added = 0;
+  const put = function (code, model, petname, values, disabled, updateDemo) {
+    SEGMENT_KEYS.forEach(function (seg, i) {
+      const key = [month, code, seg, String(model).toUpperCase()].join('|');
+      const v = values[i] || [0, 0, 0];
+      const existing = byKey[key];
+      if (existing) {
+        // 예전 예시(데모) 단가만 실제 값으로 맞춥니다. 사용자가 고친 행(demo=false)은 그대로 둡니다.
+        if (updateDemo && existing.demo === true && !existing.disabled) {
+          existing.p010 = Number(v[0]) || 0;
+          existing.mnp = Number(v[1]) || 0;
+          existing.change = Number(v[2]) || 0;
+          existing.source = 'telnara-2026-11';
+        }
+        return;
+      }
+      db.unitPrices.push({
+        id: uid('up'), month: month, code: code, segment: seg, model: model, petname: petname,
+        p010: Number(v[0]) || 0, mnp: Number(v[1]) || 0, change: Number(v[2]) || 0,
+        disabled: !!disabled, source: 'telnara-2026-11', demo: demoRows === true, createdAt: now
+      });
+      byKey[key] = true;
+      added += 1;
     });
   };
-  const clamp0 = function (v) { return v > 0 ? v : 0; };
 
-  SEGMENT_KEYS.forEach(function (seg) {
-    const base = DEMO_SEG_BASE[seg];
-    DEMO_MODELS.forEach(function (m) {
-      // MRA-03 : 기종별 차등
-      pushRow('MRA-03', seg, m[0], m[1], [clamp0(base[0] + m[2]), clamp0(base[1] + m[2]), clamp0(base[2] + m[2])]);
-      // MRA-01 : 기본 정책 (활력 − 6만)
-      pushRow('MRA-01', seg, m[0], m[1], [clamp0(base[0] - 60000), clamp0(base[1] - 60000), clamp0(base[2] - 60000)]);
+  Object.keys(POLICY_UNIT_SEED).forEach(function (model) {
+    const m = POLICY_UNIT_SEED[model];
+    Object.keys(m.policies).forEach(function (code) {
+      put(code, model, m.petname, m.policies[code], false, true);
     });
-    // MRA-04 : 90K 전용
-    if (seg === '90K') {
-      DEMO_MODELS.forEach(function (m) {
-        pushRow('MRA-04', seg, m[0], m[1], [clamp0(base[0] + m[2] + 20000), clamp0(base[1] + m[2] + 20000), clamp0(base[2] + m[2] + 20000)]);
-      });
-    }
-    // MRA-00-01 : 요금할인 전용 (소액)
-    DEMO_MODELS.slice(0, 2).forEach(function (m) {
-      pushRow('MRA-00-01', seg, m[0], m[1], [40000, 35000, 30000]);
-    });
+  });
+  // 단가가 확인되지 않은 아이폰 라인업 — 모델·구간만 잡아 두고 미운영(0)으로 비워 둡니다.
+  const zeroTiers = SEGMENT_KEYS.map(function () { return [0, 0, 0]; });
+  UNPRICED_MODELS.forEach(function (model) {
+    const master = MODEL_MASTER.find(function (m) { return m.model === model; }) || {};
+    put('MRA-03', model, master.petname || '', zeroTiers, true);
+    put('MRA-01', model, master.petname || '', zeroTiers, true);
+  });
+
+  db.unitSeedVersion = POLICY_UNIT_SEED_VERSION;
+  return added;
+}
+
+/* 모델 마스터 — 없는 모델만 추가하고, 이미 있는 모델의 출고가는 그대로 둡니다. */
+function ensureModelMaster(db) {
+  db = db || DB;
+  if (!db) return;
+  if (!Array.isArray(db.modelMaster)) db.modelMaster = [];
+  const have = {};
+  db.modelMaster.forEach(function (m) { if (m && m.model) have[String(m.model).toUpperCase()] = true; });
+  MODEL_MASTER.forEach(function (m) {
+    if (have[String(m.model).toUpperCase()]) return;
+    db.modelMaster.push(Object.assign({}, m, { source: 'telnara-2026-11' }));
+    have[String(m.model).toUpperCase()] = true;
   });
 }
 
@@ -1092,6 +1289,15 @@ function monthlyStats(key) {
 
 function dayItems(iso) {
   const items = [];
+  // 개통 건의 요금제 변경 가능일 (개통일 + 124/184일) — 건을 고치거나 지우면 달력도 함께 바뀝니다.
+  DB.activations.forEach(function (a) {
+    const info = planChangeInfo(a);
+    if (info.keep !== '변경' || info.date !== iso) return;
+    items.push({
+      kind: 'plan', id: a.id, time: '', title: '요금제 변경 가능',
+      customerId: a.customerId, memo: [a.device, a.plan].filter(Boolean).join(' · ')
+    });
+  });
   DB.events.filter(function (e) { return e.date === iso; }).forEach(function (e) {
     items.push({
       kind: 'event', id: e.id, time: e.time || '', title: e.title,

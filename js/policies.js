@@ -79,9 +79,9 @@ function renderPolicies(params) {
     '</section>' +
 
     (demoN
-      ? '<div class="inline-warning" style="margin-bottom:14px">🧪 <b>예시 정책·단가가 들어 있습니다.</b> ' + demoN +
-        '개 정책이 예시(MRA-03 등)로 채워져 있습니다. 실제 정책으로 고쳐 쓰시고, 필요 없으면 [예시 정책·단가 비우기]를 누르세요. ' +
-        '<button class="btn ghost small" data-action="pol-clear-demo" style="margin-left:8px">예시 정책·단가 비우기</button></div>'
+      ? '<div class="inline-warning" style="margin-bottom:14px">🧪 <b>기본 정책·단가가 들어 있습니다.</b> ' + demoN +
+        '개 정책(MRA-03 소매 활력 등)과 telnara-SC 2026-11 단가표를 기본으로 넣어 두었습니다. 실제 단가표로 고쳐 쓰시고, 필요 없으면 [기본 정책·단가 비우기]를 누르세요. ' +
+        '<button class="btn ghost small" data-action="pol-clear-demo" style="margin-left:8px">기본 정책·단가 비우기</button></div>'
       : '') +
 
     '<div class="stat-grid stat-grid-4">' +
@@ -602,13 +602,17 @@ FORMS['pol-tsv'] = function (form) {
 };
 
 ACTIONS['pol-clear-demo'] = function () {
-  if (!confirmDo('예시 정책과 단가를 모두 지울까요?\n직접 입력한 정책·단가는 그대로 남습니다.')) return;
+  if (!confirmDo('기본으로 넣어 둔 정책과 단가를 모두 지울까요?\n직접 입력한 정책·단가는 그대로 남습니다.')) return;
   DB.policies = (DB.policies || []).filter(function (p) { return p.demo !== true; });
   DB.unitPrices = (DB.unitPrices || []).filter(function (r) { return r.demo !== true; });
+  // 정책이 지워진 단가 행이 남지 않게 정리합니다.
+  const codes = {};
+  DB.policies.forEach(function (p) { if (p && p.code) codes[p.code] = true; });
+  DB.unitPrices = DB.unitPrices.filter(function (r) { return r && codes[r.code]; });
   App.polCode = null;
   persist(true);
   renderRoute();
-  toast('예시 정책·단가를 비웠습니다.', 'ok');
+  toast('기본 정책·단가를 비웠습니다.', 'ok');
 };
 
 ACTIONS['pol-copy-month'] = function () {

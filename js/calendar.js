@@ -8,6 +8,7 @@ VIEWS.calendar = { render: renderCalendar };
 function calItemLabel(it) {
   if (it.kind === 'res') return customerName(it.customerId) + ' · ' + it.title;
   if (it.kind === 'debt') return '대납 · ' + customerName(it.customerId);
+  if (it.kind === 'plan') return customerName(it.customerId) + ' · 요금제 변경';
   return it.title;
 }
 
@@ -36,12 +37,14 @@ function renderCalendar(params) {
     const eventCount = items.filter(function (x) { return x.kind === 'event'; }).length;
     const resCount = items.filter(function (x) { return x.kind === 'res'; }).length;
     const debtCount = items.filter(function (x) { return x.kind === 'debt'; }).length;
+    const planCount = items.filter(function (x) { return x.kind === 'plan'; }).length;
 
     const chips = items.slice(0, 2).map(function (it) {
       return '<span class="cal-chip ' + it.kind + '">' + esc(calItemLabel(it)) + '</span>';
     }).join('') + (items.length > 2 ? '<span class="cal-chip more">+' + (items.length - 2) + '건</span>' : '');
 
-    const dots = (eventCount ? '<i class="event"></i>' : '') + (resCount ? '<i class="res"></i>' : '') + (debtCount ? '<i class="debt"></i>' : '');
+    const dots = (eventCount ? '<i class="event"></i>' : '') + (resCount ? '<i class="res"></i>' : '') +
+      (debtCount ? '<i class="debt"></i>' : '') + (planCount ? '<i class="plan"></i>' : '');
 
     const cls = ['cal-cell'];
     if (!inMonth) cls.push('outside');
@@ -73,6 +76,12 @@ function renderCalendar(params) {
         '<div class="di-actions"><button class="icon-mini" data-action="reservation-edit" data-id="' + it.id + '" title="예약 수정">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button></div></div>';
     }
+    if (it.kind === 'plan') {
+      return '<div class="day-item plan"><span class="di-bar"></span><div class="di-body"><strong>' + esc(customerName(it.customerId)) + ' · 요금제 변경 가능</strong>' +
+        '<span>' + (it.memo ? esc(it.memo) + ' · ' : '') + '개통일 + 기준일 자동 계산</span></div>' +
+        '<div class="di-actions"><button class="icon-mini" data-action="ops-edit" data-kind="activation" data-id="' + it.id + '" title="개통 건 수정">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button></div></div>';
+    }
     return '<div class="day-item debt"><span class="di-bar"></span><div class="di-body"><strong>대납 · ' + esc(customerName(it.customerId)) + '</strong>' +
       '<span>' + won(it.amount) + (it.memo ? ' · ' + esc(it.memo) : '') + '</span></div>' +
       '<div class="di-actions"><button class="icon-mini" data-action="go" data-route="ops" data-params=\'{"tab":"변경·해지·대납","status":"대기"}\' title="업무 보기">' +
@@ -82,10 +91,11 @@ function renderCalendar(params) {
   const monthEvents = DB.events.filter(function (e) { return monthKey(e.date) === key; }).length;
   const monthRes = DB.reservations.filter(function (r) { return monthKey(r.date) === key && r.status !== '취소'; }).length;
   const monthDebt = DB.changes.filter(function (c) { return c.kind === '대납' && c.status === '대기' && monthKey(c.dueDate) === key; }).length;
+  const monthPlan = DB.activations.filter(function (a) { return monthKey(planChangeInfo(a).date) === key; }).length;
 
   return '' +
     '<section class="page-head">' +
-      '<div><h2>달력</h2><p class="page-sub">이번 달 일정 <b>' + monthEvents + '</b>건 · 예약 <b>' + monthRes + '</b>건 · 대납 예정 <b>' + monthDebt + '</b>건</p></div>' +
+      '<div><h2>달력</h2><p class="page-sub">이번 달 일정 <b>' + monthEvents + '</b>건 · 예약 <b>' + monthRes + '</b>건 · 대납 예정 <b>' + monthDebt + '</b>건 · 요금제 변경 가능 <b>' + monthPlan + '</b>건</p></div>' +
       '<div class="head-actions">' +
         '<div class="month-nav">' +
           '<button data-action="cal-month" data-delta="-1" aria-label="이전 달">‹</button>' +
@@ -102,7 +112,7 @@ function renderCalendar(params) {
         '<div class="cal-weekdays"><span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span></div>' +
         '<div class="cal-grid">' + cells.join('') + '</div>' +
         '<div class="filter-bar" style="border-bottom:none;border-top:1px solid var(--line-2)">' +
-          '<span class="badge info no-dot">일정</span><span class="badge violet no-dot">예약</span><span class="badge warn no-dot">대납 예정</span>' +
+          '<span class="badge info no-dot">일정</span><span class="badge violet no-dot">예약</span><span class="badge warn no-dot">대납 예정</span><span class="badge ok no-dot">요금제 변경 가능</span>' +
           '<span class="right muted-text" style="font-size:11.5px">날짜를 누르면 아래에 하루 일정이 표시됩니다.</span>' +
         '</div>' +
       '</section>' +

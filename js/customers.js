@@ -249,10 +249,10 @@ function openCustomerForm(id, prefillName) {
         '<div class="form-grid">' +
           field('이름', 'name', c ? c.name : (prefillName || ''), { required: true, placeholder: '예) 김민수' }) +
           field('연락처', 'phone', c ? c.phone : '', { required: true, type: 'tel', placeholder: '010-0000-0000' }) +
+          field('생년월일', 'birth', c ? c.birth : '', { type: 'date' }) +
           selectField('통신사', 'carrier', c ? c.carrier : 'SKT', CARRIERS) +
           selectField('상태', 'status', c ? c.status : '정상', CUSTOMER_STATUSES) +
           field('가입일', 'joinDate', c ? c.joinDate : todayISO(), { type: 'date' }) +
-          field('생년월일', 'birth', c ? c.birth : '', { type: 'date' }) +
         '</div>' +
         '<label class="field"><span>성향 태그</span>' +
           '<input name="tags" aria-label="성향 태그" value="' + esc(c && c.tags ? c.tags.join(', ') : '') + '" placeholder="예) VIP, 기계변경 잦음, 어르신">' +
@@ -427,6 +427,72 @@ ACTIONS['customer-delete'] = function (el) {
   toast(c.name + ' 고객과 연결 기록을 삭제했습니다.', 'ok');
 };
 
+/* 신규 고객 1명 저장 (고객 정보는 개통 건과 별개로 남습니다) */
+function createCustomerRecord(vals) {
+  vals = vals || {};
+  const name = String(vals.name || '').trim();
+  const phone = String(vals.phone || '').trim();
+  if (!name || !phone) return null;
+  const dup = DB.customers.find(function (c) { return digits(c.phone) === digits(phone); });
+  if (dup && !confirmDo('같은 번호로 등록된 고객이 있습니다: ' + dup.name + ' 고객\n그래도 저장할까요?')) return null;
+  const rec = {
+    id: uid('c'),
+    name: name,
+    phone: formatPhone(phone),
+    carrier: String(vals.carrier || 'SKT'),
+    status: '정상',
+    tags: splitTags(vals.tags),
+    memo: String(vals.memo || '').trim(),
+    joinDate: String(vals.joinDate || todayISO()),
+    birth: String(vals.birth || ''),
+    address: String(vals.address || '').trim(),
+    deviceName: String(vals.deviceName || '').trim(),
+    deviceDate: String(vals.deviceDate || ''),
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  DB.customers.push(rec);
+  return rec;
+}
+
+/* 신규 고객 저장 직후 — 개통으로 이어가거나 상담만 기록합니다. */
+function openCustomerNextStep(customer) {
+  if (!customer) return;
+  const name = esc(customer.name);
+  const html = '' +
+    '<div class="modal-head"><div style="flex:1"><h3>' + name + ' 고객을 등록했습니다</h3>' +
+      '<p>이어서 할 일을 골라 주세요. 고객 정보는 이미 따로 저장되어 있습니다.</p></div>' +
+      '<button type="button" class="modal-close" data-close aria-label="닫기">✕</button></div>' +
+    '<div class="modal-body">' +
+      '<div class="stack" style="gap:10px">' +
+        '<div class="merge-option"><strong>📱 개통 등록으로 이어가기</strong>' +
+          '<span>요금제·점수·기기·정산을 입력하는 개통 등록 화면이 열리고, 고객은 <b>' + name + '</b> 님으로 미리 선택됩니다.</span>' +
+          '<button class="btn primary small" data-action="cust-next-activation" data-id="' + esc(customer.id) + '">개통 등록하기</button></div>' +
+        '<div class="merge-option"><strong>💬 상담만 기록</strong>' +
+          '<span>상담 메모를 적으면 오늘 날짜와 메모가 <b>상담·예약 → 상담 이력</b>에 자동으로 기록됩니다.</span>' +
+          '<button class="btn small" data-action="cust-next-consult" data-id="' + esc(customer.id) + '">상담 메모 적기</button></div>' +
+      '</div>' +
+      '<p class="muted-text" style="margin-top:12px">지금 고르지 않고 [나중에]를 눌러도 고객은 저장된 상태로 남습니다.</p>' +
+    '</div>' +
+    '<div class="modal-foot"><button type="button" class="btn ghost" data-action="cust-next-later">나중에</button></div>';
+  openModal(html, { focus: false });
+}
+
+ACTIONS['cust-next-activation'] = function (el) {
+  const id = el.dataset.id || '';
+  closeModal();
+  openActivationForm(null, '무선', id);
+};
+ACTIONS['cust-next-consult'] = function (el) {
+  const id = el.dataset.id || '';
+  closeModal();
+  openConsultForm(null, id, { focusContent: true });
+};
+ACTIONS['cust-next-later'] = function () {
+  closeModal();
+  navigate('customers', {});
+};
+
 FORMS['customer-save'] = function (form) {
   const fd = new FormData(form);
   const id = form.dataset.id || '';
@@ -463,11 +529,14 @@ FORMS['customer-save'] = function (form) {
   persist(true);
   closeModal();
   if (!id) {
+    // ① 고객 정보는 따로 저장 ② 저장 직후 개통 / 상담 중 하나를 고르게 합니다.
+    const created = customerById(payload.id);
     App.quickQuery = name;
     App.customerFilter = '전체';
     App.customerListQuery = '';
     navigate('customers', {});
     toast(name + ' 고객을 등록했습니다.', 'ok');
+    if (created) openCustomerNextStep(created);
     return;
   }
   renderRoute();
