@@ -9,6 +9,7 @@ const PAGE_META = {
   calendar: ['달력', '월간 일정과 방문 예약을 확인하세요'],
   ops: ['개통·변경·악세사리', '등록과 상태 변경을 한 곳에서'],
   consult: ['상담·예약', '상담 이력과 방문 예약을 관리하세요'],
+  policies: ['정책·단가', '요금제 구간별 단가표와 정책 조건을 관리하세요'],
   data: ['백업·설정', '자료 백업과 매장 설정']
 };
 
@@ -291,11 +292,27 @@ function boot() {
   });
 
   document.addEventListener('change', function (e) {
+    const liveEl = e.target.closest('[data-live]');
+    if (liveEl) {
+      const liveFn = LIVES[liveEl.dataset.live];
+      if (liveFn) {
+        try { liveFn(liveEl, e); } catch (err) { console.error(err); }
+      }
+    }
     const el = e.target.closest('[data-change]');
     if (!el) return;
     const fn = CHANGES[el.dataset.change];
     if (fn) {
       try { fn(el, e); } catch (err) { console.error(err); toast('변경 중 문제가 생겼습니다.', 'error'); }
+    }
+  });
+
+  document.addEventListener('input', function (e) {
+    const el = e.target.closest('[data-live]');
+    if (!el) return;
+    const fn = LIVES[el.dataset.live];
+    if (fn) {
+      try { fn(el, e); } catch (err) { console.error(err); }
     }
   });
 

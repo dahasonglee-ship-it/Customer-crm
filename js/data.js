@@ -676,6 +676,8 @@ function renderData() {
         '<div class="data-body">' +
           '<form data-form="store-save">' +
             '<label class="field"><span>매장 이름</span><input name="storeName" value="' + esc(DB.storeName) + '" maxlength="30" placeholder="예) 관보 통신 마포점"></label>' +
+            '<label class="field"><span>정산 세율 (%)</span><input name="taxRate" value="' + esc(taxRatePct()) + '" inputmode="decimal" placeholder="13.3">' +
+              '<span class="hint">개통 마진의 세금을 계산할 때 쓰는 비율입니다. 기본 13.3% (부가세 10% + 소득세 3.3%). 바꾸면 새로 계산하는 개통 건부터 적용되고, 이미 저장된 개통 건의 금액은 그대로 둡니다.</span></label>' +
             '<div class="row"><button type="submit" class="btn primary small">저장</button><span class="muted-text">앱 상단과 사이드바에 표시됩니다.</span></div>' +
           '</form>' +
           '<div class="divider"></div>' +
@@ -802,7 +804,7 @@ function renderData() {
         '<div class="card-head"><h3>⚠️ 위험 구역</h3></div>' +
         '<div class="data-body">' +
           '<div class="settings-row">' +
-            '<div class="sr-body"><strong>전체 데이터 초기화</strong><span>고객·업무·상담 등 모든 자료를 삭제하고 빈 매장으로 시작합니다.</span></div>' +
+            '<div class="sr-body"><strong>전체 데이터 초기화</strong><span>고객·업무·상담 등 모든 자료를 삭제하고 빈 매장으로 시작합니다. (정책·단가표와 세율은 유지)</span></div>' +
             '<button class="btn danger small" data-action="reset-all">초기화</button>' +
           '</div>' +
           '<p class="muted-text" style="margin-top:8px">삭제 전에 꼭 JSON 백업을 받아 두세요. 초기화한 자료는 되돌릴 수 없습니다.</p>' +
@@ -855,12 +857,19 @@ ACTIONS['start-my-store'] = function () {
   toast('예시 데이터를 비웠습니다. 내 매장을 시작해 보세요!', 'ok');
 };
 ACTIONS['reset-all'] = function () {
-  if (!confirmDo('모든 자료를 삭제하고 빈 매장으로 시작할까요?\n삭제한 자료는 되돌릴 수 없습니다.')) return;
+  if (!confirmDo('모든 자료를 삭제하고 빈 매장으로 시작할까요?\n고객·개통·상담 자료가 지워지고, 정책·단가표와 세율 설정은 유지됩니다.\n삭제한 자료는 되돌릴 수 없습니다.')) return;
   if (!confirmDo('마지막 확인입니다. 정말 전체 데이터를 초기화할까요?\n(권장: 먼저 JSON 백업을 받아 두세요)')) return;
+  const keep = {
+    policies: DB.policies, unitPrices: DB.unitPrices, settings: DB.settings, policySeeded: DB.policySeeded
+  };
   DB = blankDB();
+  DB.policies = keep.policies || [];
+  DB.unitPrices = keep.unitPrices || [];
+  DB.settings = keep.settings || { taxRate: TAX_RATE_DEFAULT };
+  DB.policySeeded = keep.policySeeded === true;
   persist(true);
   renderRoute(); updateBrand();
-  toast('모든 데이터를 초기화했습니다.', 'ok');
+  toast('모든 데이터를 초기화했습니다. (정책·단가표는 유지)', 'ok');
 };
 
 FORMS['store-save'] = function (form) {
@@ -868,10 +877,16 @@ FORMS['store-save'] = function (form) {
   const name = String(fd.get('storeName') || '').trim();
   if (!name) { toast('매장 이름을 입력해 주세요.', 'error'); return; }
   DB.storeName = name;
+  const rawRate = String(fd.get('taxRate') == null ? '' : fd.get('taxRate')).replace('%', '').trim();
+  if (rawRate) {
+    const pct = Number(rawRate);
+    if (!isFinite(pct) || pct <= 0 || pct >= 100) { toast('세율은 0보다 크고 100보다 작은 숫자로 넣어 주세요.', 'error'); return; }
+    DB.settings = Object.assign({}, DB.settings, { taxRate: Math.round(pct * 10) / 1000 });
+  }
   persist(true);
   updateBrand();
   if (typeof updateChrome === 'function') updateChrome(App.route);
-  toast('매장 이름을 저장했습니다.', 'ok');
+  toast('매장 설정을 저장했습니다.', 'ok');
 };
 
 FORMS['alert-save'] = function (form) {

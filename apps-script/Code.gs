@@ -15,7 +15,8 @@
  *   6) 나오는 '웹 앱 URL'(…/exec)을 CRM 앱의 [백업·설정] → 구글 시트 자동 백업에 붙여넣습니다.
  *
  *  동작
- *   · POST  : CRM 앱이 보낸 전체 JSON 을 받아 8개 표 탭을 최신 내용으로 다시 쓰고,
+ *   · POST  : CRM 앱이 보낸 전체 JSON 을 받아 10개 표 탭(고객·개통·변경대납·악세사리·
+ *             제휴중고폰·상담이력·방문예약·달력일정·정책·정책단가)을 최신 내용으로 다시 쓰고,
  *             원본JSON 탭에 전체 JSON 을 저장합니다. (복원용)
  *             공용정보 탭에 마지막 저장 시각·저장자·버전을 남깁니다.
  *   · GET   : ?action=restore → 원본JSON 의 가장 최근 JSON 을 돌려줍니다.
@@ -51,19 +52,25 @@ var CONFIG = {
 };
 
 var SHEETS = {
-  '고객': ['ID', '고객명', '전화번호', '통신사', '상태', '성향태그', '성향메모', '최근단말기', '가입일', '생년월일', '주소'],
-  '개통': ['ID', '구분', '고객ID', '고객명', '단말기/상품', '요금제', '번호', '개통일', '상태', '메모'],
+  '고객': ['ID', '고객명', '전화번호', '통신사', '상태', '성향태그', '성향메모', '최근단말기', '가입일', '생년월일', '추소'],
+  '개통': [
+    'ID', '구분', '고객ID', '고객명', '단말기/상품', '요금제', '번호', '개통일', '상태', '메모',
+    '모델명', '펫네임', '가입유형', '요금제구간', '출고가', '공통지원금', '추가지원금', '고객결제',
+    '할부금매장추가지원', '할부원금', '유심비', '추가대납', '리베합계', '세금', '세전마진', '총마진', '판매자', '점수', '정책'
+  ],
   '변경대납': ['ID', '구분', '고객ID', '고객명', '제목', '금액', '예정일', '상태', '완료일', '메모'],
   '악세사리': ['ID', '고객ID', '고객명', '품목', '금액', '주문일', '상태', '메모'],
   '제휴중고폰': ['ID', '구분', '고객ID', '고객명', '제목', '기준일', '상태', '메모'],
   '상담이력': ['ID', '고객ID', '고객명', '상담일', '채널', '내용', '다음조치'],
   '방문예약': ['ID', '고객ID', '고객명', '예약일', '시간', '목적', '상태', '메모'],
   '달력일정': ['ID', '날짜', '시간', '제목', '구분', '고객명', '메모'],
+  '정책': ['정책코드', '정책명', '적용시작', '적용종료', '가입유형', '채널', '약정', '지원금유형', '요금제한정', '확인조건', '지급기준', '상태'],
+  '정책단가': ['적용월', '정책코드', '요금제구간', '모델명', '펫네임', '010', 'MNP', '기변', '미운영'],
   '원본JSON': ['저장시각', '매장명', 'JSON'],
   '공용정보': ['항목', '값']
 };
 
-var SHEET_ORDER = ['고객', '개통', '변경대납', '악세사리', '제휴중고폰', '상담이력', '방문예약', '달력일정', '원본JSON', '공용정보'];
+var SHEET_ORDER = ['고객', '개통', '변경대납', '악세사리', '제휴중고폰', '상담이력', '방문예약', '달력일정', '정책', '정책단가', '원본JSON', '공용정보'];
 
 /* 여러 직원이 함께 쓰는 '공용 자료' 모드에서 마지막 저장 정보를 담는 탭 */
 var META_SHEET = '공용정보';
@@ -72,13 +79,15 @@ var META_KEYS = ['savedAt', 'savedBy', 'version', 'storeName'];
 // 처음 표를 만들 때만 적용하는 열 너비(픽셀). 긴 글 열만 넓게 잡습니다.
 var COLUMN_WIDTHS = {
   '고객': { base: 115, wide: { 7: 340, 8: 210 } },
-  '개통': { base: 115, wide: { 5: 200, 10: 240 } },
+  '개통': { base: 105, wide: { 5: 190, 10: 200, 29: 220 } },
   '변경대납': { base: 110, wide: { 5: 230, 10: 240 } },
   '악세사리': { base: 110, wide: { 4: 230, 8: 220 } },
   '제휴중고폰': { base: 110, wide: { 5: 240, 8: 220 } },
   '상담이력': { base: 110, wide: { 6: 420, 7: 240 } },
   '방문예약': { base: 105, wide: { 6: 190, 8: 200 } },
   '달력일정': { base: 105, wide: { 4: 230, 7: 220 } },
+  '정책': { base: 110, wide: { 2: 240, 11: 380 } },
+  '정책단가': { base: 100, wide: { 4: 160, 5: 160 } },
   '원본JSON': { base: 130, wide: { 1: 200, 3: 600 } }
 };
 
@@ -179,6 +188,8 @@ function writeBackup_(db, savedAt, storeName) {
   var consults = isArray_(db.consultations) ? db.consultations : [];
   var reservations = isArray_(db.reservations) ? db.reservations : [];
   var events = isArray_(db.events) ? db.events : [];
+  var policies = isArray_(db.policies) ? db.policies : [];
+  var unitPrices = isArray_(db.unitPrices) ? db.unitPrices : [];
 
   var nameById = {};
   customers.forEach(function (c) { if (c && c.id) nameById[c.id] = c.name || ''; });
@@ -212,9 +223,47 @@ function writeBackup_(db, savedAt, storeName) {
     .slice()
     .sort(function (a, b) { return s(b.date).localeCompare(s(a.date)); })
     .map(function (a) {
+      var codes = isArray_(a.policyCodes) ? a.policyCodes : [];
+      var names = codes.map(function (code) {
+        if (!code) return '';
+        var pol = null;
+        for (var i = 0; i < policies.length; i++) { if (policies[i] && policies[i].code === code) { pol = policies[i]; break; } }
+        return code + (pol && pol.name ? ' ' + pol.name : '');
+      }).filter(function (v) { return !!v; });
       return [
         s(a.id), s(a.type), s(a.customerId), nameOf(a.customerId),
-        s(a.device), s(a.plan), s(a.number), s(a.date), s(a.status), s(a.memo)
+        s(a.device), s(a.plan), s(a.number), s(a.date), s(a.status), s(a.memo),
+        s(a.model), s(a.petname), s(a.joinType), s(a.segment),
+        n(a.listPrice), n(a.commonSupport), n(a.extraSupport), n(a.customerPay),
+        n(a.storeExtraInstallment), n(a.principal), n(a.usimFee), n(a.extraDaenap),
+        n(a.rebateSum), n(a.tax), n(a.marginBeforeTax), n(a.margin), s(a.seller), n(a.score),
+        names.join(' / ')
+      ];
+    });
+
+  rows['정책'] = policies
+    .slice()
+    .sort(function (a, b) { return (Number(a.order) || 0) - (Number(b.order) || 0); })
+    .map(function (p) {
+      return [
+        s(p.code), s(p.name), s(p.startDate), s(p.endDate),
+        isArray_(p.joinTypes) ? p.joinTypes.join(' · ') : s(p.joinTypes),
+        s(p.channel), s(p.contract),
+        isArray_(p.supportTypes) ? p.supportTypes.join('/') : s(p.supportTypes),
+        s(p.planLimit), s(p.confirmCondition), s(p.guide),
+        p.endDate && p.endDate < new Date().toISOString().slice(0, 10) ? '종료' : '사용'
+      ];
+    });
+
+  rows['정책단가'] = unitPrices
+    .slice()
+    .sort(function (a, b) {
+      return (s(b.month) + s(a.code) + s(a.segment)).localeCompare(s(a.month) + s(b.code) + s(b.segment));
+    })
+    .map(function (r) {
+      return [
+        s(r.month), s(r.code), s(r.segment), s(r.model), s(r.petname),
+        n(r.p010), n(r.mnp), n(r.change), r.disabled ? '미운영' : ''
       ];
     });
 
@@ -294,7 +343,9 @@ function writeBackup_(db, savedAt, storeName) {
       '제휴중고폰': rows['제휴중고폰'].length,
       '상담이력': rows['상담이력'].length,
       '방문예약': rows['방문예약'].length,
-      '달력일정': rows['달력일정'].length
+      '달력일정': rows['달력일정'].length,
+      '정책': rows['정책'].length,
+      '정책단가': rows['정책단가'].length
     }
   };
 }
@@ -422,7 +473,7 @@ function metaInfo_() {
   var ss = openSS_();
   var meta = readMeta_();
   var counts = {};
-  ['고객', '개통', '변경대납', '악세사리', '제휴중고폰', '상담이력', '방문예약', '달력일정'].forEach(function (name) {
+  ['고객', '개통', '변경대납', '악세사리', '제휴중고폰', '상담이력', '방문예약', '달력일정', '정책', '정책단가'].forEach(function (name) {
     var sh = ss.getSheetByName(name);
     counts[name] = sh ? Math.max(0, sh.getLastRow() - 1) : 0;
   });
@@ -539,7 +590,9 @@ function ensureSheet_(ss, name) {
   var header = SHEETS[name];
   var first = sheet.getRange(1, 1, 1, header.length).getValues()[0];
   var empty = first.every(function (v) { return String(v || '') === ''; });
-  if (empty) {
+  var same = !empty && first.every(function (v, i) { return String(v || '') === header[i]; });
+  if (empty || !same) {
+    // 새 열이 늘어난 경우(정산 열·정책 탭)에도 머리글을 최신으로 맞춥니다. (기존 열 순서는 그대로)
     if (sheet.getMaxColumns() < header.length) {
       sheet.insertColumnsAfter(sheet.getMaxColumns(), header.length - sheet.getMaxColumns());
     }

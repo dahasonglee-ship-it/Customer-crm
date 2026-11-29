@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 1;
+const APP_VERSION = 2;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -19,6 +19,7 @@ const ACTIONS = {};
 const FORMS = {};
 const CHANGES = {};
 const VIEWS = {};
+const LIVES = {};
 
 const App = {
   route: 'dashboard',
@@ -28,7 +29,11 @@ const App = {
   calDate: null,
   opsTab: null,
   consultTab: null,
-  quickQuery: ''
+  quickQuery: '',
+  polMonth: null,
+  polCode: null,
+  polSegment: null,
+  polQuery: ''
 };
 
 let DB = null;
@@ -176,6 +181,169 @@ function dueLabel(iso, status) {
   return ddayInfo(iso).text;
 }
 
+/* ------------------------------ 정산 · 단가 ------------------------------ */
+const PAY_SEGMENTS = [
+  { key: '120K', label: '120K 이상', min: 120000 },
+  { key: '110K', label: '110K 이상', min: 110000 },
+  { key: '90K', label: '90K 이상', min: 90000 },
+  { key: '69K', label: '69K 이상', min: 69000 },
+  { key: '61K', label: '61K 이상', min: 61000 },
+  { key: '55K', label: '55K 이상', min: 55000 },
+  { key: '37K', label: '37K 이상', min: 37000 }
+];
+const SEGMENT_KEYS = PAY_SEGMENTS.map(function (s) { return s.key; });
+const JOIN_TYPES = ['010', 'MNP', '기변'];
+const POLICY_SLOTS = 8;
+const TAX_RATE_DEFAULT = 0.133;
+const POLICY_CHANNELS = ['소매', '도매', '온라인'];
+const POLICY_CONTRACTS = ['12', '24', '12/24', '무약정'];
+const POLICY_SUPPORTS = ['단말할인', '요금할인', '단말할인+요금할인'];
+
+function segmentLabel(key) {
+  return SEGMENT_KEYS.indexOf(key) === -1 ? '—' : key + ' 이상';
+}
+function segmentMin(key) {
+  const seg = PAY_SEGMENTS.find(function (s) { return s.key === key; });
+  return seg ? seg.min : 0;
+}
+/* 요금제 이름에서 월정액을 읽어 7구간 중 하나를 고릅니다. (예: '초이스 110' → 110K 이상) */
+function planSegment(plan) {
+  const nums = String(plan || '').match(/\d[\d,]*/g) || [];
+  let best = 0;
+  nums.forEach(function (s) {
+    let v = Number(String(s).replace(/,/g, ''));
+    if (!v) return;
+    if (v < 1000) v = v * 1000;
+    if (v > best) best = v;
+  });
+  if (!best) return '';
+  const hit = PAY_SEGMENTS.find(function (s) { return best >= s.min; });
+  return hit ? hit.key : '';
+}
+/* 금액 칸 값: 쉼표·공백·'-' 등을 버리고 숫자만 읽습니다. */
+function amountNum(v) {
+  const s = String(v == null ? '' : v).replace(/,/g, '').replace(/[^\d-]/g, '');
+  const n = Number(s);
+  return isFinite(n) ? Math.round(n) : 0;
+}
+function taxRate() {
+  const r = DB && DB.settings ? Number(DB.settings.taxRate) : NaN;
+  return isFinite(r) && r > 0 && r < 1 ? r : TAX_RATE_DEFAULT;
+}
+function taxRatePct() { return Math.round(taxRate() * 1000) / 10; }
+
+/*
+ * 개통 건 정산 계산 (telnara-SC 5장 계산식)
+ *   할부원금   = 출고가 − 공통지원금 − 추가지원금 − 고객결제 − 할부금매장추가지원
+ *   세금       = round((리베 합계 − 추가지원금) × 세율)
+ *   세전 마진  = 리베 합계 − 유심비 − 추가지원금 − 할부금매장추가지원 − 추가대납
+ *   총 마진    = 세전 마진 − 세금
+ *   ※ 대납·지원(M~M+6) 회차 분배는 이 앱에서 다루지 않습니다.
+ */
+function calcSettlement(rec) {
+  rec = rec || {};
+  const listPrice = amountNum(rec.listPrice);
+  const commonSupport = amountNum(rec.commonSupport);
+  const extraSupport = amountNum(rec.extraSupport);
+  const customerPay = amountNum(rec.customerPay);
+  const storeExtra = amountNum(rec.storeExtraInstallment);
+  const usimFee = amountNum(rec.usimFee);
+  const extraDaenap = amountNum(rec.extraDaenap);
+  const rebates = (Array.isArray(rec.rebates) ? rec.rebates : []).map(amountNum);
+  const rebateSum = rebates.reduce(function (a, b) { return a + b; }, 0);
+  const principal = listPrice - commonSupport - extraSupport - customerPay - storeExtra;
+  const taxBase = rebateSum - extraSupport;
+  const tax = Math.round(taxBase * taxRate());
+  const marginBeforeTax = rebateSum - usimFee - extraSupport - storeExtra - extraDaenap;
+  const margin = marginBeforeTax - tax;
+  return {
+    listPrice: listPrice, commonSupport: commonSupport, extraSupport: extraSupport,
+    customerPay: customerPay, storeExtra: storeExtra, usimFee: usimFee, extraDaenap: extraDaenap,
+    rebates: rebates, rebateSum: rebateSum, principal: principal, taxBase: taxBase,
+    tax: tax, marginBeforeTax: marginBeforeTax, margin: margin, taxRate: taxRate()
+  };
+}
+function settleOf(rec) { return calcSettlement(rec || {}); }
+
+/* 개통 목록 요약: 건수 · 점수 · 마진 합계 */
+function actTotals(list) {
+  const out = { count: list.length, score: 0, rebate: 0, tax: 0, beforeTax: 0, margin: 0, wireless: 0, wired: 0 };
+  list.forEach(function (a) {
+    const s = settleOf(a);
+    out.score += amountNum(a.score);
+    out.rebate += s.rebateSum;
+    out.tax += s.tax;
+    out.beforeTax += s.marginBeforeTax;
+    out.margin += s.margin;
+    if (a.type === '유선') out.wired += 1; else out.wireless += 1;
+  });
+  return out;
+}
+
+/* --------------------------- 정책 · 단가 조회 --------------------------- */
+function policyMonths() {
+  const set = {};
+  set[monthKey(todayISO())] = true;
+  (DB.unitPrices || []).forEach(function (r) { if (r.month) set[monthKey(r.month)] = true; });
+  return Object.keys(set).sort().reverse();
+}
+function policiesOf() { return (DB.policies || []).slice().sort(function (a, b) {
+  return (Number(a.order) || 0) - (Number(b.order) || 0);
+}); }
+function policyByCode(code) {
+  return (DB.policies || []).find(function (p) { return p.code === code; }) || null;
+}
+function policyActive(p) {
+  if (!p) return false;
+  if (p.ended === true) return false;
+  const today = todayISO();
+  if (p.endDate && p.endDate < today) return false;
+  return true;
+}
+function unitRowsOf(month, code, segment) {
+  return (DB.unitPrices || []).filter(function (r) {
+    return r.month === month && r.code === code && r.segment === segment;
+  });
+}
+function unitRowFor(month, code, segment, model) {
+  const target = String(model || '').trim().toUpperCase();
+  if (!target) return null;
+  return unitRowsOf(month, code, segment).find(function (r) {
+    return String(r.model || '').trim().toUpperCase() === target;
+  }) || null;
+}
+function unitValue(row, joinType) {
+  if (!row) return 0;
+  if (joinType === '010') return amountNum(row.p010);
+  if (joinType === '기변') return amountNum(row.change);
+  return amountNum(row.mnp);
+}
+/* 조건(구간·가입유형·모델)에 맞는 정책과 단가를 찾습니다. */
+function recommendPolicies(month, segment, joinType, model) {
+  const out = [];
+  policiesOf().forEach(function (p) {
+    if (!policyActive(p)) return;
+    if (Array.isArray(p.joinTypes) && p.joinTypes.length && p.joinTypes.indexOf(joinType) === -1) return;
+    if (p.planLimit && model) {
+      const name = String(model).toUpperCase();
+      if (String(p.planLimit).toUpperCase() === name) return;
+    }
+    const row = unitRowFor(month, p.code, segment, model);
+    if (!row || row.disabled) return;
+    out.push({ policy: p, row: row, amount: unitValue(row, joinType) });
+  });
+  out.sort(function (a, b) { return b.amount - a.amount; });
+  return out;
+}
+function policyCountForMonth(month) {
+  const codes = {};
+  (DB.unitPrices || []).forEach(function (r) { if (r.month === month) codes[r.code] = true; });
+  return Object.keys(codes).length;
+}
+function unitCountForMonth(month) {
+  return (DB.unitPrices || []).filter(function (r) { return r.month === month; }).length;
+}
+
 /* ------------------------------ 저장소 관리 ------------------------------ */
 function blankDB() {
   return {
@@ -192,6 +360,10 @@ function blankDB() {
     reservations: [],
     consultations: [],
     events: [],
+    policies: [],
+    unitPrices: [],
+    settings: { taxRate: TAX_RATE_DEFAULT },
+    policySeeded: false,
     alertState: {},
     alertSettings: { enabled: true, times: ALERT_TIMES.slice() }
   };
@@ -199,9 +371,17 @@ function blankDB() {
 
 function migrate(raw) {
   const out = Object.assign(blankDB(), raw || {});
-  ['customers', 'activations', 'changes', 'accessories', 'cards', 'reservations', 'consultations', 'events'].forEach(function (k) {
+  ['customers', 'activations', 'changes', 'accessories', 'cards', 'reservations', 'consultations', 'events', 'policies', 'unitPrices'].forEach(function (k) {
     if (!Array.isArray(out[k])) out[k] = [];
   });
+  const s = out.settings && typeof out.settings === 'object' && !Array.isArray(out.settings) ? out.settings : {};
+  const rate = Number(s.taxRate);
+  out.settings = { taxRate: isFinite(rate) && rate > 0 && rate < 1 ? rate : TAX_RATE_DEFAULT };
+  // 정책·단가표는 한 번만 예시로 깔아 둡니다. (이후 사용자가 지우면 다시 넣지 않음)
+  if (out.policySeeded !== true) {
+    installDemoPolicies(out);
+    out.policySeeded = true;
+  }
   if (!out.alertState || typeof out.alertState !== 'object' || Array.isArray(out.alertState)) out.alertState = {};
   const settings = out.alertSettings && typeof out.alertSettings === 'object' ? out.alertSettings : {};
   out.alertSettings = {
@@ -383,7 +563,7 @@ function seedData() {
     { id: 'e5', date: d(5), time: '10:00', title: 'S25 사전예약 오픈', type: '개통', customerId: '', memo: '오픈 시간 확인', demo: true }
   ];
 
-  return {
+  const db = {
     version: APP_VERSION,
     storeName: '예시 매장',
     demoMode: true,
@@ -397,9 +577,107 @@ function seedData() {
     reservations: reservations,
     consultations: consultations,
     events: events,
+    policies: [],
+    unitPrices: [],
+    settings: { taxRate: TAX_RATE_DEFAULT },
+    policySeeded: true,
     alertState: {},
     alertSettings: { enabled: true, times: ALERT_TIMES.slice() }
   };
+  installDemoPolicies(db);
+  return db;
+}
+
+/* ------------------------- 정책·단가 예시 시드 ------------------------- */
+const DEMO_POLICIES = [
+  { code: 'MRA-03', name: '소매 활력 정책', channel: '소매', contract: '12/24', supportTypes: ['단말할인', '요금할인'],
+    guide: 'KT 소매 활력 정책입니다. 12/24개월 약정 개통 시 적용되고, 단말할인·요금할인 중 고객이 고른 쪽으로 지원합니다. 90K 이상 요금제에서 단가가 가장 높습니다.' },
+  { code: 'MRA-01', name: '소매 기본 정책', channel: '소매', contract: '12/24', supportTypes: ['단말할인', '요금할인'],
+    guide: '기본 소매 정책입니다. 활력 정책보다 단가가 낮지만 요금제 제한이 없습니다.' },
+  { code: 'MRA-04', name: '소매 90K 정책', channel: '소매', contract: '12/24', supportTypes: ['단말할인', '요금할인'],
+    guide: '90K 이상 요금제 전용 정책입니다. 90K 미만 요금제로 개통하면 지급되지 않습니다.' },
+  { code: 'MRA-00-01', name: '통합 요금제', channel: '소매', contract: '12/24', supportTypes: ['요금할인'],
+    guide: '요금할인 전용 정책입니다. 단말할인으로 개통하면 지급되지 않습니다.' },
+  { code: 'MBA-02-01', name: '도매 기본 정책', channel: '도매', contract: '12/24', supportTypes: ['단말할인'],
+    guide: '도매 채널 기본 정책입니다. 소매 개통에는 지급되지 않습니다.' },
+  { code: 'MBA-04-01', name: '추가지원금 전산 등록 활성화 정책 (소매)', channel: '소매', contract: '24', supportTypes: ['단말할인', '요금할인'],
+    guide: '추가지원금을 전산에 등록한 건에만 지급됩니다. 24개월 약정 전용입니다.' },
+  { code: '2611-서부-소매-02-01', name: '초이스 더블 패키지 (제휴카드)', channel: '소매', contract: '24', supportTypes: ['단말할인', '요금할인'],
+    guide: '제휴카드 발급을 함께 진행한 건에 지급됩니다. 2026-11-30까지 운영하는 한시 정책입니다.' }
+];
+const DEMO_MODELS = [
+  ['SM-S942N', '갤럭시 S26', 0],
+  ['SM-F971N', '갤럭시 Z Fold8', -15000],
+  ['SM-A166N', '갤럭시 A16', -45000],
+  ['SM-S731N', '갤럭시 S25 FE', -60000],
+  ['SM-S931N', '갤럭시 S25', -90000],
+  ['AIP16E', '아이폰 16e', -105000]
+];
+const DEMO_SEG_BASE = {
+  '120K': [280000, 270000, 260000],
+  '110K': [280000, 270000, 260000],
+  '90K': [240000, 230000, 220000],
+  '69K': [200000, 190000, 180000],
+  '61K': [120000, 110000, 100000],
+  '55K': [120000, 110000, 100000],
+  '37K': [120000, 110000, 100000]
+};
+
+/* 예시 정책·단가를 DB에 채웁니다. (이미 있으면 건드리지 않음) */
+function installDemoPolicies(db) {
+  db = db || DB;
+  if (!db) return;
+  const month = monthKey(todayISO());
+  if (!Array.isArray(db.policies)) db.policies = [];
+  if (!Array.isArray(db.unitPrices)) db.unitPrices = [];
+  if (db.policies.some(function (p) { return p.code === 'MRA-03'; })) return;
+
+  const now = new Date().toISOString();
+  const start = month + '-01';
+  DEMO_POLICIES.forEach(function (p, i) {
+    db.policies.push({
+      id: 'pol-' + p.code, code: p.code, name: p.name, channel: p.channel,
+      startDate: p.code === '2611-서부-소매-02-01' ? '2026-11-24' : start,
+      endDate: p.code === '2611-서부-소매-02-01' ? '2026-11-30' : '',
+      joinTypes: p.code === '2611-서부-소매-02-01' ? ['MNP', '기변'] : ['010', 'MNP', '기변'],
+      contract: p.contract, supportTypes: p.supportTypes, planLimit: '', confirmCondition: '',
+      guide: p.guide, extraSupportTiers: [], order: i + 1,
+      createdAt: now, updatedAt: now, demo: true
+    });
+  });
+
+  const pushRow = function (code, segment, model, petname, vals) {
+    db.unitPrices.push({
+      id: 'up-' + code + '-' + segment + '-' + model,
+      month: month, code: code, segment: segment, model: model, petname: petname,
+      p010: vals[0], mnp: vals[1], change: vals[2], disabled: false, demo: true
+    });
+  };
+  const clamp0 = function (v) { return v > 0 ? v : 0; };
+
+  SEGMENT_KEYS.forEach(function (seg) {
+    const base = DEMO_SEG_BASE[seg];
+    DEMO_MODELS.forEach(function (m) {
+      // MRA-03 : 기종별 차등
+      pushRow('MRA-03', seg, m[0], m[1], [clamp0(base[0] + m[2]), clamp0(base[1] + m[2]), clamp0(base[2] + m[2])]);
+      // MRA-01 : 기본 정책 (활력 − 6만)
+      pushRow('MRA-01', seg, m[0], m[1], [clamp0(base[0] - 60000), clamp0(base[1] - 60000), clamp0(base[2] - 60000)]);
+    });
+    // MRA-04 : 90K 전용
+    if (seg === '90K') {
+      DEMO_MODELS.forEach(function (m) {
+        pushRow('MRA-04', seg, m[0], m[1], [clamp0(base[0] + m[2] + 20000), clamp0(base[1] + m[2] + 20000), clamp0(base[2] + m[2] + 20000)]);
+      });
+    }
+    // MRA-00-01 : 요금할인 전용 (소액)
+    DEMO_MODELS.slice(0, 2).forEach(function (m) {
+      pushRow('MRA-00-01', seg, m[0], m[1], [40000, 35000, 30000]);
+    });
+    // MBA-02-01 : 도매
+    DEMO_MODELS.slice(0, 2).forEach(function (m) {
+      pushRow('MBA-02-01', seg, m[0], m[1], [clamp0(base[2] - 40000), clamp0(base[2] - 50000), clamp0(base[2] - 60000)]);
+    });
+  });
 }
 
 /* -------------------------------- 조회/집계 -------------------------------- */
@@ -729,4 +1007,5 @@ window.ACTIONS = ACTIONS;
 window.FORMS = FORMS;
 window.CHANGES = CHANGES;
 window.VIEWS = VIEWS;
+window.LIVES = LIVES;
 window.App = App;
