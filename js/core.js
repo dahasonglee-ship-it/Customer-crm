@@ -281,10 +281,11 @@ function actTotals(list) {
 }
 
 /* --------------------------- 정책 · 단가 조회 --------------------------- */
-function policyMonths() {
+function policyMonths(extra) {
   const set = {};
   set[monthKey(todayISO())] = true;
   (DB.unitPrices || []).forEach(function (r) { if (r.month) set[monthKey(r.month)] = true; });
+  if (extra && /^\d{4}-\d{2}$/.test(String(extra))) set[String(extra)] = true;
   return Object.keys(set).sort().reverse();
 }
 function policiesOf() { return (DB.policies || []).slice().sort(function (a, b) {

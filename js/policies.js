@@ -11,10 +11,16 @@ VIEWS.policies = { render: renderPolicies, after: afterPolicies };
 
 /* ------------------------------- 상태 정리 ------------------------------- */
 function polMonth(params) {
-  const months = policyMonths();
   const want = (params && params.month) || App.polMonth;
-  if (want && months.indexOf(want) !== -1) return want;
-  return months[0] || monthKey(todayISO());
+  if (want && /^\d{4}-\d{2}$/.test(String(want))) return String(want);
+  return monthKey(todayISO());
+}
+/* 선택한 달 바로 앞에서 단가가 있는 가장 가까운 달 */
+function prevMonthWithData(month) {
+  const list = (DB.unitPrices || []).map(function (r) { return r.month; })
+    .filter(function (m) { return m && m < month; })
+    .sort().reverse();
+  return list[0] || '';
 }
 function polCode(params) {
   const list = policiesOf();
@@ -41,13 +47,11 @@ function renderPolicies(params) {
   App.polSegment = segment;
   if (typeof params.q === 'string') App.polQuery = params.q;
 
-  const months = policyMonths();
+  const months = policyMonths(month);
   const policies = policiesOf();
   const demoN = demoPolicyCount();
 
-  const monthOptions = months.map(function (m) {
-    return '<option value="' + m + '"' + (m === month ? ' selected' : '') + '>' + monthLabel(m) + '</option>';
-  }).join('');
+  const monthField = '<input type="month" class="month-select" id="pol-month" value="' + esc(month) + '" data-change="pol-month" aria-label="적용 월">';
 
   const policyChips = policies.length
     ? policies.map(function (p) {
@@ -66,7 +70,8 @@ function renderPolicies(params) {
     '<section class="page-head">' +
       '<div><h2>정책 · 단가 관리</h2><p class="page-sub">요금제 7구간 × 010/MNP/기변 단가표와 정책 조건을 관리합니다. 여기 단가는 개통 등록의 [금액·정책] 탭에 그대로 연결됩니다.</p></div>' +
       '<div class="head-actions">' +
-        '<select class="status-select month-select" data-change="pol-month">' + monthOptions + '</select>' +
+        monthField +
+        '<button class="btn small" data-action="pol-this-month">이번 달</button>' +
         '<button class="btn small" data-action="pol-copy-month">이전 달 단가 복사</button>' +
         '<button class="btn small" data-action="pol-diff">단가 변동 비교</button>' +
         '<button class="btn primary small" data-action="pol-add">+ 정책 추가</button>' +
@@ -228,7 +233,7 @@ function refreshUnitTable() {
 
 /* ------------------------------ 월별 이력 표 ------------------------------ */
 function monthHistoryHtml() {
-  const months = policyMonths();
+  const months = policyMonths(App.polMonth);
   const rows = months.map(function (m) {
     const has = unitCountForMonth(m) > 0;
     return '<tr' + (m === App.polMonth ? ' class="row-warn"' : '') + '>' +
@@ -254,9 +259,15 @@ ACTIONS['pol-seg'] = function (el) {
   navigate('policies', { month: App.polMonth, code: App.polCode, segment: App.polSegment });
 };
 CHANGES['pol-month'] = function (el) {
-  App.polMonth = el.value;
+  const v = String(el.value || '');
+  if (!/^\d{4}-\d{2}$/.test(v)) { toast('적용 월을 다시 골라 주세요.', 'error'); return; }
+  App.polMonth = v;
   App.polQuery = '';
-  navigate('policies', { month: el.value, code: App.polCode, segment: App.polSegment });
+  navigate('policies', { month: v, code: App.polCode, segment: App.polSegment });
+};
+ACTIONS['pol-this-month'] = function () {
+  App.polMonth = monthKey(todayISO());
+  navigate('policies', { month: App.polMonth, code: App.polCode, segment: App.polSegment });
 };
 
 function afterPolicies() {
@@ -601,10 +612,8 @@ ACTIONS['pol-clear-demo'] = function () {
 };
 
 ACTIONS['pol-copy-month'] = function () {
-  const months = policyMonths();
-  const month = App.polMonth || months[0];
-  const idx = months.indexOf(month);
-  const prev = months[idx + 1];
+  const month = App.polMonth || monthKey(todayISO());
+  const prev = prevMonthWithData(month);
   if (!prev) {
     toast('복사할 이전 달 단가표가 없습니다.', 'error');
     return;
@@ -634,10 +643,8 @@ function unitMapOf(month) {
 }
 
 ACTIONS['pol-diff'] = function () {
-  const months = policyMonths();
-  const month = App.polMonth || months[0];
-  const idx = months.indexOf(month);
-  const prev = months[idx + 1] || '';
+  const month = App.polMonth || monthKey(todayISO());
+  const prev = prevMonthWithData(month);
   const cur = unitMapOf(month);
   const before = prev ? unitMapOf(prev) : {};
   const keys = {};
