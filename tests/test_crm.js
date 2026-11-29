@@ -47,12 +47,14 @@ check('시드 정책에 도매(MBA) 정책이 없다', function () {
 check('기존 브라우저 자료(migrate)에서 도매 예시 정책·단가를 정리한다', function () {
   var legacy = seedData();
   legacy.policies.push({ id: 'p-mba', code: 'MBA-02-01', name: '도매 기본 정책', channel: '도매', demo: true });
-  legacy.policies.push({ id: 'p-mba2', code: 'MBA-04-01', name: '도매 기타', channel: '도매', demo: true });
+  legacy.policies.push({ id: 'p-mba2', code: 'MBA-99-01', name: '도매 기타', channel: '도매', demo: true });
+  legacy.policies.push({ id: 'p-keep', code: 'MBA-04-01', name: '추가지원금 (소매)', channel: '소매', demo: true });
   legacy.unitPrices.push({ id: 'u-mba', month: monthKey(todayISO()), code: 'MBA-02-01', segment: '90K', model: 'SM-S942N', p010: 1, mnp: 1, change: 1, demo: true });
   var m = migrate(legacy);
-  eq(m.policies.filter(function (p) { return /^MB[A-Z]?-/.test(p.code); }).length, 0, '도매 정책');
-  eq(m.unitPrices.filter(function (r) { return /^MB[A-Z]?-/.test(r.code); }).length, 0, '도매 단가');
+  eq(m.policies.filter(function (p) { return p.channel === '도매'; }).length, 0, '도매 정책');
+  eq(m.unitPrices.filter(function (r) { return r.code === 'MBA-02-01'; }).length, 0, '도매 단가');
   ok(m.policies.some(function (p) { return p.code === 'MRA-03'; }), '소매 정책은 유지');
+  ok(m.policies.some(function (p) { return p.code === 'MBA-04-01'; }), '채널이 소매인 정책은 유지');
 });
 
 /* ------------------------------ 2. 단말기 '펫네임 (모델명)' ------------------------------ */

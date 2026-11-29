@@ -634,12 +634,11 @@ function migrate(raw) {
     return c;
   });
   // 소매 매장이라 도매 정책은 쓰지 않습니다. 예시로 깔렸던 도매 정책·단가를 정리합니다.
-  // (직접 만든 정책은 건드리지 않습니다)
+  // (채널이 '도매'인 예시만 지우고, 직접 만든 정책은 건드리지 않습니다)
   const droppedCodes = {};
   out.policies = out.policies.filter(function (p) {
     if (!p || typeof p !== 'object') return false;
-    const wholesale = String(p.channel || '') === '도매' || /^MB[A-Z]?-/.test(String(p.code || ''));
-    if (wholesale && p.demo === true) { droppedCodes[String(p.code || '')] = true; return false; }
+    if (String(p.channel || '') === '도매' && p.demo === true) { droppedCodes[String(p.code || '')] = true; return false; }
     return true;
   });
   const droppedList = Object.keys(droppedCodes);
