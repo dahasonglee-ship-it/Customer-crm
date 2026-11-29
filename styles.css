@@ -1627,6 +1627,78 @@ body:not(.shared-mode) .shared-only { display: none; }
   .toast-root { bottom: 86px; }
 }
 
+/* ---- v7: 전체/월별/1년치 보기 · 요금제 검색 · 고객 배지 ---- */
+.view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+.view-switch {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.view-switch .chip { border: none; background: transparent; height: 30px; }
+.view-switch .chip.active { background: var(--surface); color: var(--brand-700); box-shadow: 0 1px 2px rgba(15, 23, 42, .08); }
+.month-input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  height: 30px;
+  padding: 0 6px;
+  font-size: 12px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.join-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.join-chips .check-chip { justify-content: center; font-style: normal; }
+.plan-suggest {
+  margin-top: 6px;
+  border: 1px solid var(--brand-line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, .08);
+  max-height: 232px;
+  overflow-y: auto;
+}
+.plan-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-bottom: 1px solid var(--line-2);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.plan-option:last-child { border-bottom: none; }
+.plan-option:hover { background: var(--brand-soft); }
+.plan-option strong { flex: 1; min-width: 0; color: var(--ink); }
+.plan-option span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.plan-option em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--brand-700);
+  background: var(--brand-soft);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+.plan-suggest-empty, .plan-suggest-more { padding: 9px 10px; font-size: 12px; color: var(--muted); }
+.pc-family { font-size: 12px; color: var(--brand-700); margin-top: 2px; }
+.status-cell { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.row-click { cursor: pointer; }
+.row-click:hover td { background: var(--brand-soft); }
+.annual-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
 @media (max-width: 720px) {
   .stat-grid-3 { grid-template-columns: 1fr; }
   .filter-bar .right { width: 100%; margin-left: 0; }

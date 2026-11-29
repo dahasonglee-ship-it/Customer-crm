@@ -7,6 +7,69 @@
 VIEWS.ops = { render: renderOps, after: afterOps };
 
 const OPS_TABS = ['무선 개통', '유선 개통', '변경·해지·대납', '악세사리', '제휴카드·중고폰'];
+const OPS_VIEWS = [
+  { key: '전체', label: '전체' },
+  { key: '월별', label: '월별' },
+  { key: '연간', label: '1년치' }
+];
+
+/* 전체 / 월별 보기에서 쓸 개통 목록 (월별이면 그 달만) */
+function activationsFor(type) {
+  let list = DB.activations.filter(function (a) { return (a.type || '무선') === type; });
+  if (App.opsView === '월별') list = list.filter(function (a) { return monthKey(a.date) === App.opsMonth; });
+  return list;
+}
+
+function activationsForYear(type, year) {
+  return DB.activations.filter(function (a) {
+    return (a.type || '무선') === type && String(a.date || '').slice(0, 4) === String(year);
+  });
+}
+
+function opsViewNavHtml(view, month) {
+  const year = String(month || '').slice(0, 4);
+  let nav = '';
+  if (view === '월별') {
+    nav = '<div class="month-nav">' +
+      '<button data-action="ops-month" data-delta="-1" aria-label="이전 달">‹</button>' +
+      '<strong>' + monthLabel(month) + '</strong>' +
+      '<button data-action="ops-month" data-delta="1" aria-label="다음 달">›</button>' +
+      '<input class="month-input" type="month" data-change="ops-month-pick" value="' + esc(month) + '" aria-label="월 선택">' +
+      '<button class="today-btn" data-action="ops-this-month">이번 달</button>' +
+    '</div>';
+  } else if (view === '연간') {
+    nav = '<div class="month-nav">' +
+      '<button data-action="ops-year" data-delta="-1" aria-label="이전 해">‹</button>' +
+      '<strong>' + year + '년</strong>' +
+      '<button data-action="ops-year" data-delta="1" aria-label="다음 해">›</button>' +
+      '<span class="muted-text nowrap" style="font-size:11.5px">월을 누르면 그 달 보기로 이동합니다</span>' +
+    '</div>';
+  }
+  return '<section class="view-bar">' +
+    '<div class="view-switch">' + OPS_VIEWS.map(function (v) {
+      return '<button class="chip' + (view === v.key ? ' active' : '') + '" data-action="ops-view" data-view="' + v.key + '">' + v.label + '</button>';
+    }).join('') + '</div>' + nav + '</section>';
+}
+
+/* 1년치 요약 — 1월~12월 건수·점수·총마진 */
+function opsAnnualTableHtml(type, year) {
+  let rows = '';
+  for (let m = 1; m <= 12; m += 1) {
+    const key = year + '-' + pad2(m);
+    const list = DB.activations.filter(function (a) { return (a.type || '무선') === type && monthKey(a.date) === key; });
+    const t = actTotals(list);
+    rows += '<tr class="row-click" data-action="ops-month-open" data-month="' + key + '">' +
+      '<td class="nowrap"><strong>' + m + '월</strong></td>' +
+      '<td class="num">' + t.count + '건</td>' +
+      '<td class="num">' + (Math.round(t.score * 10) / 10) + '점</td>' +
+      '<td class="num ' + (t.totalMargin < 0 ? 'neg' : '') + '">' + Number(t.totalMargin).toLocaleString('ko-KR') + '원</td>' +
+    '</tr>';
+  }
+  return '<section class="card">' +
+    '<div class="card-head"><h3>' + esc(year) + '년 ' + type + ' 개통 요약</h3><span class="sub">건수 · 점수 · 합산 총 마진(세후)</span></div>' +
+    '<div class="table-wrap"><table class="table annual-table"><thead><tr><th>월</th><th>건수</th><th>점수</th><th>총 마진</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+  '</section>';
+}
 
 function opsTabCount(tab) {
   if (tab === '무선 개통') return DB.activations.filter(function (a) { return a.type === '무선'; }).length;
@@ -58,6 +121,29 @@ function renderOps(params) {
 
   const counts = opsCounts();
   const actType = tab === '유선 개통' ? '유선' : '무선';
+  const view = params.view && OPS_VIEWS.some(function (v) { return v.key === params.view; })
+    ? params.view
+    : (App.opsView || '전체');
+  App.opsView = view;
+  const month = /^\d{4}-\d{2}$/.test(String(params.month || '')) ? params.month : (App.opsMonth || monthKey(todayISO()));
+  App.opsMonth = month;
+
+  const summaryList = isActTab(tab)
+    ? (view === '연간' ? activationsForYear(actType, String(month).slice(0, 4)) : activationsFor(actType))
+    : [];
+
+  const listSection = '<section class="card">' +
+      '<div class="filter-bar">' +
+        opsFilters(tab) +
+        '<div class="right">' +
+          (tab === '제휴카드·중고폰'
+            ? '<select class="status-select" data-change="ops-kind"><option value="전체"' + (App.opsKind === '전체' ? ' selected' : '') + '>전체 구분</option><option value="제휴카드"' + (App.opsKind === '제휴카드' ? ' selected' : '') + '>제휴카드</option><option value="중고폰"' + (App.opsKind === '중고폰' ? ' selected' : '') + '>중고폰</option></select>'
+            : '') +
+          '<input class="search-input" id="ops-search" type="search" placeholder="고객·품목 검색" value="' + esc(App.opsQuery || '') + '" aria-label="업무 검색">' +
+        '</div>' +
+      '</div>' +
+      '<div class="table-wrap">' + opsTable(tab) + '</div>' +
+    '</section>';
 
   return '' +
     '<section class="page-head">' +
@@ -73,7 +159,9 @@ function renderOps(params) {
 
     '<div class="tabs">' + tabsHtml + '</div>' +
 
-    (isActTab(tab) ? activationSummaryHtml(actType) : '') +
+    (isActTab(tab) ? opsViewNavHtml(view, month) : '') +
+
+    (isActTab(tab) ? activationSummaryHtml(actType, summaryList) : '') +
 
     (tab === '변경·해지·대납'
       ? '<div class="stat-grid stat-grid-3">' +
@@ -85,23 +173,12 @@ function renderOps(params) {
 
     (tab === '제휴카드·중고폰' ? usedPhoneSummaryHtml() : '') +
 
-    '<section class="card">' +
-      '<div class="filter-bar">' +
-        opsFilters(tab) +
-        '<div class="right">' +
-          (tab === '제휴카드·중고폰'
-            ? '<select class="status-select" data-change="ops-kind"><option value="전체"' + (App.opsKind === '전체' ? ' selected' : '') + '>전체 구분</option><option value="제휴카드"' + (App.opsKind === '제휴카드' ? ' selected' : '') + '>제휴카드</option><option value="중고폰"' + (App.opsKind === '중고폰' ? ' selected' : '') + '>중고폰</option></select>'
-            : '') +
-          '<input class="search-input" id="ops-search" type="search" placeholder="고객·품목 검색" value="' + esc(App.opsQuery || '') + '" aria-label="업무 검색">' +
-        '</div>' +
-      '</div>' +
-      '<div class="table-wrap">' + opsTable(tab) + '</div>' +
-    '</section>';
+    (isActTab(tab) && view === '연간' ? opsAnnualTableHtml(actType, String(month).slice(0, 4)) : listSection);
 }
 
 /* ----------------------------- 정산 요약 카드 ----------------------------- */
-function activationSummaryHtml(type) {
-  const list = DB.activations.filter(function (a) { return (a.type || '무선') === type; });
+function activationSummaryHtml(type, list) {
+  if (!Array.isArray(list)) list = activationsFor(type);
   const t = actTotals(list);
   const settled = list.filter(hasSettle).length;
   const avg = t.count ? Math.round(t.margin / t.count) : 0;
@@ -156,7 +233,7 @@ function opsFilters(tab) {
   let list;
   if (tab === '무선 개통' || tab === '유선 개통') {
     const type = tab === '무선 개통' ? '무선' : '유선';
-    const items = DB.activations.filter(function (a) { return a.type === type; });
+    const items = activationsFor(type);
     list = [
       { key: '전체', n: items.length },
       { key: '진행중', n: items.filter(function (a) { return a.status === '진행중'; }).length },
@@ -190,7 +267,7 @@ function opsFilters(tab) {
 function activationList(type) {
   const status = App.opsStatus || '전체';
   const q = String(App.opsQuery || '').trim();
-  return DB.activations.filter(function (a) { return (a.type || '무선') === type; })
+  return activationsFor(type)
     .filter(function (a) { return status === '전체' || (a.status || '개통완료') === status; })
     .filter(function (a) {
       if (!q) return true;
@@ -245,7 +322,8 @@ function opsRows() {
           (a.segment ? '<div class="muted-text" style="font-size:11px">' + segmentLabel(a.segment) + '</div>' : '') +
           (type === '무선'
             ? (keep.keep === '변경' && keep.date
-              ? '<div style="font-size:11px;color:var(--brand-700);font-weight:600">변경 ' + keep.basis + '일 · ' + fmtDate(keep.date) + '</div>'
+              ? '<div style="font-size:11px;color:var(--brand-700);font-weight:600">변경 ' + keep.basis + '일 · ' + fmtDate(keep.date) + '</div>' +
+                (a.planChangePlan ? '<div class="muted-text" style="font-size:11px">예정 ' + esc(a.planChangePlan) + '</div>' : '')
               : '<div class="muted-text" style="font-size:11px">요금제 유지</div>')
             : '') + '</td>' +
         '<td data-label="개통일" class="nowrap">' + fmtDate(a.date) + '</td>' +
@@ -409,7 +487,39 @@ ACTIONS['ops-tab'] = function (el) {
 };
 ACTIONS['ops-filter'] = function (el) {
   App.opsStatus = el.dataset.status || '전체';
-  navigate('ops', { tab: App.opsTab, status: App.opsStatus });
+  navigate('ops', { tab: App.opsTab, status: App.opsStatus, view: App.opsView, month: App.opsMonth });
+};
+ACTIONS['ops-view'] = function (el) {
+  App.opsView = el.dataset.view || '전체';
+  navigate('ops', { tab: App.opsTab, view: App.opsView, month: App.opsMonth });
+};
+ACTIONS['ops-month'] = function (el) {
+  App.opsView = '월별';
+  App.opsMonth = shiftMonth(App.opsMonth || monthKey(todayISO()), Number(el.dataset.delta) || 0);
+  navigate('ops', { tab: App.opsTab, view: '월별', month: App.opsMonth });
+};
+ACTIONS['ops-year'] = function (el) {
+  const cur = String(App.opsMonth || monthKey(todayISO()));
+  const year = Number(cur.slice(0, 4)) + (Number(el.dataset.delta) || 0);
+  App.opsView = '연간';
+  App.opsMonth = year + '-' + cur.slice(5, 7);
+  navigate('ops', { tab: App.opsTab, view: '연간', month: App.opsMonth });
+};
+ACTIONS['ops-this-month'] = function () {
+  App.opsView = '월별';
+  App.opsMonth = monthKey(todayISO());
+  navigate('ops', { tab: App.opsTab, view: '월별', month: App.opsMonth });
+};
+ACTIONS['ops-month-open'] = function (el) {
+  App.opsView = '월별';
+  App.opsMonth = el.dataset.month || monthKey(todayISO());
+  navigate('ops', { tab: App.opsTab, view: '월별', month: App.opsMonth });
+};
+CHANGES['ops-month-pick'] = function (el) {
+  if (!el.value) return;
+  App.opsView = '월별';
+  App.opsMonth = el.value;
+  navigate('ops', { tab: App.opsTab, view: '월별', month: el.value });
 };
 
 CHANGES['ops-status'] = function (el) {
@@ -620,6 +730,47 @@ function deviceOptionsHtml(selectedLabel) {
   }).join('');
 }
 
+/* ---------- KT 요금제 검색·자동완성 ---------- */
+function planSuggestHtml(field) {
+  return '<div class="plan-suggest" data-plan-suggest="' + esc(field) + '" hidden></div>';
+}
+function planSuggestOptionsHtml(query, field) {
+  const list = searchKtPlans(query);
+  if (!list.length) {
+    return '<div class="plan-suggest-empty">‘' + esc(query) + '’에 맞는 요금제가 없습니다. 입력한 이름을 그대로 쓸 수 있습니다.</div>';
+  }
+  const shown = list.slice(0, 14);
+  return shown.map(function (p) {
+    return '<button type="button" class="plan-option" data-action="act-plan-pick" data-field="' + esc(field) + '" data-plan="' + esc(p.name) + '">' +
+      '<strong>' + esc(p.name) + '</strong>' +
+      '<span>' + Number(p.price).toLocaleString('ko-KR') + '원</span>' +
+      '<em>' + esc(p.segment) + ' 이상</em></button>';
+  }).join('') +
+    (list.length > shown.length ? '<div class="plan-suggest-more">외 ' + (list.length - shown.length) + '개 · 검색어를 더 넣어 좁혀 보세요</div>' : '');
+}
+function planSuggestRender(form, field) {
+  if (!form) return;
+  const input = form.querySelector('input[name="' + (field === 'next' ? 'planChangePlan' : 'plan') + '"]');
+  const box = form.querySelector('[data-plan-suggest="' + field + '"]');
+  if (!input || !box) return;
+  box.innerHTML = planSuggestOptionsHtml(input.value, field);
+  box.hidden = false;
+}
+function planSuggestBind(form) {
+  if (!form) return;
+  form.querySelectorAll('[data-plan-input]').forEach(function (inp) {
+    const field = inp.dataset.planInput === 'next' ? 'next' : 'main';
+    const box = form.querySelector('[data-plan-suggest="' + field + '"]');
+    inp.addEventListener('focus', function () { planSuggestRender(form, field); });
+    inp.addEventListener('input', function () { planSuggestRender(form, field); });
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Escape' && box) box.hidden = true; });
+    // 목록을 누를 시간을 주고 닫습니다.
+    inp.addEventListener('blur', function () {
+      setTimeout(function () { if (box) box.hidden = true; }, 200);
+    });
+  });
+}
+
 function deviceDatalistHtml() {
   const list = deviceCatalog();
   if (!list.length) return '';
@@ -632,7 +783,11 @@ function openActivationForm(rec, type, presetCustomerId) {
   const a = rec || {};
   const month = App.polMonth || polMonth({});
   const segment = a.segment || planSegment(a.plan) || '';
-  const joinType = JOIN_TYPES.indexOf(a.joinType) !== -1 ? a.joinType : '010';
+  const presetCustomer = !rec && presetCustomerId ? customerById(presetCustomerId) : null;
+  const presetJoin = presetCustomer ? customerJoinType(presetCustomer) : '';
+  const joinType = JOIN_TYPES.indexOf(a.joinType) !== -1
+    ? a.joinType
+    : (JOIN_TYPES.indexOf(presetJoin) !== -1 ? presetJoin : '010');
   const deviceKind = a.deviceKind === '2nd' ? '2nd' : '단말';
   const supportType = supportTypeOf(a) || SUPPORT_TYPES[0];
   const planKeep = planKeepOf(a);
@@ -681,6 +836,12 @@ function openActivationForm(rec, type, presetCustomerId) {
               '<label class="field"><span>연락처 <em>*</em></span><input type="tel" name="newCustomerPhone" autocomplete="off" placeholder="010-0000-0000"></label>' +
               '<label class="field"><span>생년월일</span><input type="date" name="newCustomerBirth"></label>' +
             '</div>' +
+            '<div class="form-grid three">' +
+              '<label class="field"><span>이전 통신사</span><select name="newCustomerPrevCarrier">' + carrierOptionsHtml('', '선택 안 함 (신규 010)') + '</select></label>' +
+              '<label class="field"><span>현 통신사</span><select name="newCustomerCurrentCarrier">' + carrierOptionsHtml('', '선택 안 함') + '</select></label>' +
+              '<label class="field"><span>기고객 · 가족 관계</span><input type="text" name="newCustomerFamily" autocomplete="off" placeholder="예) 김민수님 배우자"></label>' +
+            '</div>' +
+            joinTypeChips('newCustomerJoinType', '', { hint: '이 개통 건의 가입유형 기본값으로도 쓰입니다.' }) +
             '<div class="row">' +
               '<button type="button" class="btn primary small" data-action="act-save-customer">고객 저장</button>' +
               '<button type="button" class="btn ghost small" data-action="act-cancel-customer">닫기</button>' +
@@ -711,8 +872,10 @@ function openActivationForm(rec, type, presetCustomerId) {
         '<div data-act-panel="plan" hidden>' +
           '<p class="section-label">요금제 · 가입 조건</p>' +
           '<div class="form-grid">' +
-            '<label class="field"><span>요금제</span><input type="text" name="plan" value="' + esc(a.plan || '') + '" data-live="act" placeholder="예) 베이직 30GB" autocomplete="off">' +
-              '<span class="hint">요금제 이름을 고르면 구간이 자동으로 잡힙니다.</span></label>' +
+            '<label class="field"><span>요금제</span>' +
+              '<input type="text" name="plan" value="' + esc(a.plan || '') + '" data-live="act" data-plan-input="main" placeholder="예) 베이직30GB · 유튜브 · 80" autocomplete="off">' +
+              planSuggestHtml('main') +
+              '<span class="hint">이름·혜택(유튜브·넷플릭스)·금액 일부만 쳐도 목록이 뜨고, 고르면 구간·점수·단가가 바로 적용됩니다.</span></label>' +
             '<label class="field"><span>요금제 구간</span><select name="segment" data-live="act">' + segmentOpts + '</select></label>' +
             '<label class="field"><span>가입유형</span><select name="joinType" data-live="act">' +
               JOIN_TYPES.map(function (j) { return '<option value="' + j + '"' + (j === joinType ? ' selected' : '') + '>' + j + '</option>'; }).join('') +
@@ -741,6 +904,10 @@ function openActivationForm(rec, type, presetCustomerId) {
                 '<option value="">기준 선택</option>' +
                 PLAN_BASE_DAYS.map(function (d) { return '<option value="' + d + '"' + (d === planBasis ? ' selected' : '') + '>' + d + '일</option>'; }).join('') +
               '</select><span class="hint">지원금 유형으로 자동 선택 · 직접 바꾸면 그 값이 우선입니다.</span></label>' +
+            '<label class="field" data-plan-change-box' + (planKeep === '변경' ? '' : ' hidden') + '><span>변경 예정 요금제</span>' +
+              '<input type="text" name="planChangePlan" value="' + esc(a.planChangePlan || '') + '" data-live="act" data-plan-input="next" placeholder="예) 초이스90 · 유튜브·베이직" autocomplete="off">' +
+              planSuggestHtml('next') +
+              '<span class="hint">검색해서 고르면 달력의 요금제 변경 일정에 함께 표시됩니다.</span></label>' +
             '<label class="field"><span>변경 가능일</span><span class="calc-value" id="act-change-date">' + (changeDate ? fmtDate(changeDate) + ' (' + fmtDow(changeDate) + ')' : '—') + '</span>' +
               '<span class="hint">요금제 유지/변경과 기준일로 자동 계산됩니다.</span></label>' +
           '</div>' +
@@ -822,6 +989,7 @@ function openActivationForm(rec, type, presetCustomerId) {
   openModal(body, { wide: true, focus: false });
   const form = document.querySelector('#modal form[data-form="ops-save"]');
   if (form) {
+    planSuggestBind(form);
     // 저장된 정책이 있는 건은 그 값을 그대로 두고, 새 건은 조건이 차면 기본 정책을 자동 적용합니다.
     form.dataset.policyAuto = codes.some(function (c) { return !!c; }) ? 'manual' : '';
     actApplyPoints(form, false);
@@ -962,6 +1130,7 @@ function actFormValues(form) {
   rec.school = !!fd.get('school');
   rec.planKeep = String(fd.get('planKeep') || '유지') === '변경' ? '변경' : '유지';
   rec.planBasis = String(fd.get('planBasis') || '');
+  rec.planChangePlan = String(fd.get('planChangePlan') || '').trim();
   rec.date = String(fd.get('date') || '') || current.date || todayISO();
   rec.segment = String(fd.get('segment') || '') || planSegment(rec.plan);
   rec.usedPhoneModel = String(fd.get('usedPhoneModel') || '').trim();
@@ -1021,6 +1190,14 @@ function actApplyPoints(form, force) {
 function actTogglePlanBasis(form, show) {
   const box = form.querySelector('[data-plan-basis]');
   if (box) box.hidden = !show;
+  const planBox = form.querySelector('[data-plan-change-box]');
+  if (planBox) planBox.hidden = !show;
+  if (!show) {
+    const changePlan = form.querySelector('input[name="planChangePlan"]');
+    if (changePlan) changePlan.value = '';
+    const suggest = form.querySelector('[data-plan-suggest="next"]');
+    if (suggest) suggest.hidden = true;
+  }
   const sel = form.querySelector('select[name="planBasis"]');
   if (!sel) return;
   if (!show) sel.value = '';
@@ -1212,17 +1389,57 @@ ACTIONS['act-save-customer'] = function (el) {
   const name = valOf('newCustomerName');
   const phone = valOf('newCustomerPhone');
   if (!name || !phone) { toast('이름과 연락처는 꼭 필요합니다.', 'error'); return; }
-  const rec = createCustomerRecord({ name: name, phone: phone, birth: valOf('newCustomerBirth') });
+  const rec = createCustomerRecord({
+    name: name,
+    phone: phone,
+    birth: valOf('newCustomerBirth'),
+    prevCarrier: valOf('newCustomerPrevCarrier'),
+    currentCarrier: valOf('newCustomerCurrentCarrier'),
+    joinType: valOf('newCustomerJoinType'),
+    family: valOf('newCustomerFamily')
+  });
   if (!rec) return;
   const sel = form.querySelector('select[name="customerId"]');
   if (sel) sel.innerHTML = customerOptions(rec.id);
+  const jtSel = form.querySelector('select[name="joinType"]');
+  if (jtSel && rec.joinType) {
+    jtSel.value = rec.joinType;
+    actApplyPoints(form, false);
+    actRefresh(form, false);
+  }
   box.hidden = true;
-  ['newCustomerName', 'newCustomerPhone', 'newCustomerBirth'].forEach(function (n) {
+  ['newCustomerName', 'newCustomerPhone', 'newCustomerBirth', 'newCustomerPrevCarrier', 'newCustomerCurrentCarrier', 'newCustomerFamily', 'newCustomerJoinType'].forEach(function (n) {
     const input = box.querySelector('input[name="' + n + '"]');
     if (input) input.value = '';
   });
   persist(true);
   toast(rec.name + ' 고객을 등록하고 이 개통 건의 고객으로 선택했습니다.', 'ok');
+};
+
+ACTIONS['act-plan-pick'] = function (el) {
+  const form = el.closest('form[data-form="ops-save"]');
+  if (!form) return;
+  const field = el.dataset.field === 'next' ? 'next' : 'main';
+  const name = el.dataset.plan || '';
+  const plan = ktPlanByName(name);
+  const box = form.querySelector('[data-plan-suggest="' + field + '"]');
+  if (box) box.hidden = true;
+  if (field === 'next') {
+    const inp = form.querySelector('input[name="planChangePlan"]');
+    if (inp) inp.value = plan ? plan.name : name;
+    actRefresh(form, false);
+    return;
+  }
+  const inp = form.querySelector('input[name="plan"]');
+  if (inp) inp.value = plan ? plan.name : name;
+  const segSel = form.querySelector('select[name="segment"]');
+  if (segSel && plan) {
+    segSel.value = plan.segment;
+    segSel.dataset.touched = '1';
+  }
+  actApplyPoints(form, false);
+  if (form.dataset.policyAuto !== 'manual') actAutoPolicies(form, false);
+  actRefresh(form, true);
 };
 
 ACTIONS['act-recalc-points'] = function (el) {
@@ -1271,10 +1488,12 @@ LIVES['act'] = function (el) {
     actFillListPrice(form, false);
   }
   if (name === 'plan') {
+    planSuggestRender(form, 'main');
     const seg = planSegment(el.value);
     const segSel = form.querySelector('select[name="segment"]');
     if (seg && segSel && !segSel.dataset.touched) segSel.value = seg;
   }
+  if (name === 'planChangePlan') planSuggestRender(form, 'next');
   if (name === 'segment') el.dataset.touched = '1';
   if (name === 'planKeep') {
     actTogglePlanBasis(form, el.value === '변경');
@@ -1385,6 +1604,7 @@ function activationPayloadOf(fd, type) {
     planKeep: planKeep,
     planBasis: planBasis ? String(planBasis) : '',
     planChangeDate: planBasis ? planChangeDate(date, planBasis) : '',
+    planChangePlan: planKeep === '변경' ? String(fd.get('planChangePlan') || '').trim() : '',
     number: formatPhone(String(fd.get('number') || '')),
     date: date,
     status: String(fd.get('status') || '개통완료'),

@@ -545,7 +545,7 @@ check('신규 고객 폼: 연락처 바로 아래에 생년월일', function () 
   var html = withModalHost(function () { openCustomerForm(null, ''); });
   var iPhone = html.indexOf('name="phone"');
   var iBirth = html.indexOf('name="birth"');
-  var iCarrier = html.indexOf('name="carrier"');
+  var iCarrier = html.indexOf('name="prevCarrier"');
   ok(iPhone > -1 && iBirth > iPhone, '생년월일은 연락처 뒤');
   ok(iBirth < iCarrier, '생년월일은 통신사 앞');
 });
@@ -732,4 +732,209 @@ check('예전 예시(데모) 단가는 telnara 실제 값으로 맞춘다 (사�
   eq(row.mnp, 60000);
   eq(row.change, 50000);
   eq(mine.p010, 180001, '사용자 수정은 그대로');
+});
+
+/* ==========================================================================
+   10. v7 — 고객·월별·요금제검색 7가지
+   ========================================================================== */
+
+/* ---- 1. 이전 통신사 / 현 통신사 분리 ---- */
+check('고객 통신사가 이전·현 2개로 나뉘고, 예전 carrier 는 현 통신사로 옮긴다', function () {
+  var legacy = seedData();
+  legacy.customers.push({ id: 'c9', name: '옛고객', phone: '010-0000-0000', carrier: 'SKT', status: '정상' });
+  var m = migrate(legacy);
+  var c = m.customers.filter(function (x) { return x.id === 'c9'; })[0];
+  eq(c.currentCarrier, 'SKT', '예전 carrier → 현 통신사');
+  eq(c.prevCarrier, '', '이전 통신사는 빈 값');
+  eq(c.carrier, 'SKT', '예전 필드도 유지');
+  var html = withModalHost(function () { openCustomerForm(null, ''); });
+  ok(html.indexOf('name="prevCarrier"') !== -1, '이전 통신사 칸');
+  ok(html.indexOf('name="currentCarrier"') !== -1, '현 통신사 칸');
+  ok(html.indexOf('이전 통신사') !== -1 && html.indexOf('현 통신사') !== -1);
+  DB = seedData();
+  App.customerFilter = '전체'; App.customerView = '전체'; App.customerListQuery = '';
+  ok(customerRows().indexOf('KT → SKT') !== -1, '목록에 이전 → 현 표시');
+  ok(profileCard(customerById('c4')).indexOf('KT → SKT') !== -1, '빠른 조회에 이전 → 현 표시');
+});
+
+/* ---- 2. 가입유형 체크 (기변 / 010 / MNP) ---- */
+check('가입유형 칸이 고객 등록·개통 창에 있고, 고객 값이 개통 기본값으로 이어진다', function () {
+  DB = seedData();
+  var html = withModalHost(function () { openCustomerForm(null, ''); });
+  ok(html.indexOf('data-join-chips') !== -1, '가입유형 칩');
+  ok(html.indexOf('data-value="기변"') !== -1, '기변');
+  ok(html.indexOf('data-value="010"') !== -1, '010');
+  ok(html.indexOf('data-value="MNP"') !== -1, 'MNP');
+
+  var actMnp = withModalHost(function () { openActivationForm(null, '무선', 'c4'); });
+  ok(actMnp.indexOf('<option value="MNP" selected>') !== -1, 'MNP 고객 → 개통 기본 가입유형');
+  var actChange = withModalHost(function () { openActivationForm(null, '무선', 'c1'); });
+  ok(actChange.indexOf('<option value="기변" selected>') !== -1, '기변 고객 → 개통 기본 가입유형');
+  var newInAct = actChange.indexOf('newCustomerJoinType');
+  ok(newInAct !== -1, '개통 창 내 신규 고객에도 가입유형');
+
+  var rec = createCustomerRecord({ name: '테스트가입', phone: '010-9090-1212', currentCarrier: 'KT', prevCarrier: 'SKT', joinType: 'MNP', family: '테스트가족' });
+  eq(rec.currentCarrier, 'KT');
+  eq(rec.prevCarrier, 'SKT');
+  eq(rec.joinType, 'MNP');
+  eq(rec.carrier, 'KT');
+  eq(rec.family, '테스트가족');
+});
+
+/* ---- 3. 성향 태그 '단골' ---- */
+check("성향 태그 프리셋에 '단골'이 있다", function () {
+  ok(TAG_SUGGESTIONS.indexOf('단골') !== -1);
+  DB = seedData();
+  var html = withModalHost(function () { openCustomerForm(null, ''); });
+  ok(html.indexOf('>+ 단골<') !== -1, '태그 추천 버튼');
+});
+
+/* ---- 4. 상태 옆 누적 개통 횟수 ---- */
+check('고객 목록 상태 옆에 누적 개통 횟수가 N회로 표시된다', function () {
+  DB = seedData();
+  App.customerFilter = '전체'; App.customerView = '전체'; App.customerListQuery = '';
+  eq(customerActivationCount('c1'), 1);
+  eq(customerActivationCount('c4'), 2);
+  eq(customerActivationCount('c6'), 1);
+  eq(customerActivationCount('없는고객'), 0);
+  DB.customers.push({ id: 'c0', name: '신규고객', phone: '010-0000-9999', currentCarrier: 'KT', status: '정상' });
+  App.customerListQuery = '';
+  var rows = customerRows();
+  ok(rows.indexOf('1회') !== -1, '1회 배지');
+  ok(rows.indexOf('2회') !== -1, '2회 배지');
+  ok(rows.indexOf('0회') !== -1, '0회 배지');
+});
+
+/* ---- 5. 기고객 · 가족 관계 ---- */
+check('기고객·가족관계 칸이 등록·수정·상세·빠른 조회에 보인다', function () {
+  DB = seedData();
+  var form = withModalHost(function () { openCustomerForm('c1'); });
+  ok(form.indexOf('name="family"') !== -1, '입력칸');
+  ok(form.indexOf('이서연 고객 배우자') !== -1, '저장값');
+  var detail = withModalHost(function () { openCustomerDetail('c1'); });
+  ok(detail.indexOf('기고객 · 가족 관계') !== -1, '상세 제목');
+  ok(detail.indexOf('이서연 고객 배우자') !== -1, '상세 값');
+  ok(profileCard(customerById('c1')).indexOf('이서연 고객 배우자') !== -1, '빠른 조회 값');
+});
+
+/* ---- 6. 월별 · 1년치 보기 (개통 + 고객관리) ---- */
+check('개통 화면: 전체/월별/1년치 전환, 월 선택, 연간 요약이 동작한다', function () {
+  DB = seedData();
+  App.opsTab = '무선 개통'; App.opsStatus = '전체'; App.opsKind = '전체'; App.opsQuery = '';
+  App.opsView = '전체'; App.opsMonth = monthKey(todayISO());
+
+  var all = renderOps({ tab: '무선 개통' });
+  ok(all.indexOf('data-action="ops-view"') !== -1, '보기 전환');
+  eq(App.opsView, '전체');
+
+  var thisMonth = monthKey(todayISO());
+  var monthly = renderOps({ tab: '무선 개통', view: '월별', month: thisMonth });
+  ok(monthly.indexOf('type="month"') !== -1, '월 선택 input');
+  ok(monthly.indexOf('data-action="ops-month"') !== -1, '이전/다음 달');
+  eq(App.opsMonth, thisMonth);
+  var monthList = activationsFor('무선');
+  ok(monthList.length > 0, '이번 달 무선 개통');
+  ok(monthList.every(function (a) { return monthKey(a.date) === thisMonth; }));
+  ok(monthly.indexOf('개통 건수') !== -1, '요약 카드');
+
+  var annual = renderOps({ tab: '무선 개통', view: '연간', month: '2026-11' });
+  ok(annual.indexOf('2026년 무선 개통 요약') !== -1, '연간 표');
+  ok(annual.indexOf('data-action="ops-month-open"') !== -1, '월 클릭 이동');
+  ok(annual.indexOf('12월') !== -1, '1~12월');
+
+  // 다른 달(2023-05)은 그 달 개통만 보인다.
+  var past = renderOps({ tab: '무선 개통', view: '월별', month: '2023-05' });
+  var pastList = activationsFor('무선');
+  ok(pastList.length >= 1 && pastList.every(function (a) { return monthKey(a.date) === '2023-05'; }), '월 필터');
+  App.opsView = '전체';
+});
+
+check('고객관리 화면: 전체/월별/1년치 전환, 신규·방문 요약이 동작한다', function () {
+  DB = seedData();
+  App.customerFilter = '전체'; App.customerView = '전체'; App.customerListQuery = ''; App.customerMonth = null;
+  var all = renderCustomers({});
+  ok(all.indexOf('data-action="customer-view"') !== -1, '보기 전환');
+
+  var thisMonth = monthKey(todayISO());
+  var st = customerMonthStats(thisMonth);
+  ok(st.count > 0, '이번 달 고객');
+  ok(st.newCount > 0, '이번 달 신규');
+  var monthly = renderCustomers({ view: '월별', month: thisMonth });
+  eq(App.customerView, '월별');
+  ok(monthly.indexOf('신규 고객') !== -1 && monthly.indexOf('방문 고객') !== -1, '요약');
+  ok(monthly.indexOf(st.newCount + '<span>명</span>') !== -1, '신규 수');
+  var rows = filteredCustomers();
+  ok(rows.length > 0);
+  ok(rows.every(function (c) { return st.ids[c.id]; }), '그 달 고객만');
+
+  var annual = renderCustomers({ view: '연간', month: '2026-11' });
+  ok(annual.indexOf('2026년 월별 요약') !== -1, '연간 표');
+  ok(annual.indexOf('data-action="customer-month-open"') !== -1, '월 클릭 이동');
+  ok(annual.indexOf('12월') !== -1, '1~12월');
+  App.customerView = '전체';
+});
+
+/* ---- 7. KT 요금제 검색 · 변경 예정 요금제 ---- */
+check('KT 요금제 마스터: 요금제명·월정액·구간과 검색(유튜브·80·금액)', function () {
+  ok(KT_PLANS.length >= 20, '요금제 수');
+  var b30 = KT_PLANS.filter(function (p) { return p.name === '베이직30GB'; })[0];
+  ok(b30, '베이직30GB');
+  eq(b30.price, 61000);
+  eq(b30.segment, '61K');
+  var c130 = KT_PLANS.filter(function (p) { return p.name === '초이스130'; })[0];
+  ok(c130 && c130.price === 130000, '초이스130 130,000원');
+  eq(planSegment('베이직30GB'), '61K');
+  eq(planSegment('초이스110'), '110K');
+  eq(planSegment('베이직110GB'), '69K');
+  eq(planSegment('베이직80'), '69K');
+  var byOtt = searchKtPlans('유튜브');
+  ok(byOtt.length >= 3, '유튜브 검색');
+  ok(byOtt.some(function (p) { return p.name === '초이스130'; }));
+  var by80 = searchKtPlans('80');
+  ok(by80.some(function (p) { return p.name === '베이직80'; }), '80 검색');
+  var byPrice = searchKtPlans('61,000');
+  ok(byPrice.some(function (p) { return p.name === '베이직30GB'; }), '금액 검색');
+  ok(searchKtPlans('없는요금제zzz').length === 0, '없으면 빈 목록');
+});
+
+check('요금제 입력칸 아래 검색 목록이 뜨고, 고르면 구간·점수·단가가 적용된다', function () {
+  DB = seedData();
+  var html = withModalHost(function () { openActivationForm(null, '무선'); });
+  ok(html.indexOf('data-plan-input="main"') !== -1, '요금제 입력칸');
+  ok(html.indexOf('data-plan-suggest="main"') !== -1, '목록 상자');
+  var list = planSuggestOptionsHtml('유튜브', 'main');
+  ok(list.indexOf('data-action="act-plan-pick"') !== -1, '클릭 선택');
+  ok(list.indexOf('초이스130') !== -1, '요금제명');
+  ok(list.indexOf('130,000') !== -1 || list.indexOf('130000') !== -1, '월정액');
+  ok(list.indexOf('120K 이상') !== -1, '구간');
+
+  var fd = fakeFD({
+    customerId: 'c1', device: 'SM-S942N', plan: '초이스110', joinType: '010', supportType: '공시지원금',
+    date: '2026-11-29', planKeep: '변경', planChangePlan: '초이스90'
+  });
+  var payload = activationPayloadOf(fd, '무선');
+  eq(payload.segment, '110K', '구간 자동');
+  eq(payload.score, 2.5, '점수 자동');
+  eq(payload.planChangePlan, '초이스90', '변경 예정 요금제 저장');
+});
+
+check('요금제 유지/변경에서 변경을 고르면 변경 예정 요금제 칸이 보이고 달력에 표시된다', function () {
+  DB = seedData();
+  var html = withModalHost(function () { openActivationForm(null, '무선'); });
+  ok(html.indexOf('data-plan-change-box hidden') !== -1, '유지일 때 숨김');
+  ok(html.indexOf('name="planChangePlan"') !== -1, '변경 예정 요금제 칸');
+  ok(html.indexOf('data-plan-suggest="next"') !== -1, '변경 예정 요금제 검색 목록');
+
+  DB = blankDB();
+  DB.customers = [{ id: 'c1', name: '김민수', phone: '010-1111-2222', status: '정상' }];
+  DB.activations = [{
+    id: 'a1', customerId: 'c1', type: '무선', device: '갤럭시 S26 (SM-S942N)', plan: '초이스110',
+    date: todayISO(), planKeep: '변경', planBasis: '124', planChangeDate: addDays(todayISO(), 124), planChangePlan: '초이스90'
+  }];
+  var day = addDays(todayISO(), 124);
+  var item = dayItems(day).filter(function (x) { return x.kind === 'plan'; })[0];
+  ok(item, '변경 가능일 일정');
+  ok(item.memo.indexOf('변경 예정 초이스90') !== -1, '일정 메모');
+  var cal = renderCalendar({ month: monthKey(day), date: day });
+  ok(cal.indexOf('변경 예정 초이스90') !== -1, '달력 표시');
 });

@@ -47,8 +47,11 @@ function profileCard(c) {
     '<div class="pc-head">' +
       '<div class="avatar">' + avatarOf(c.name) + '</div>' +
       '<div class="pc-title">' +
-        '<div class="pc-name">' + esc(c.name) + ' ' + statusBadge(c.status) + '</div>' +
-        '<div class="pc-phone">' + esc(formatPhone(c.phone)) + ' · ' + esc(c.carrier) + '</div>' +
+        '<div class="pc-name">' + esc(c.name) + ' ' + statusBadge(c.status) +
+          (customerJoinType(c) ? ' <span class="badge ' + joinTypeTone(customerJoinType(c)) + ' no-dot">' + esc(customerJoinType(c)) + '</span>' : '') +
+          ' <span class="badge muted no-dot act-count">' + customerActivationCount(c.id) + '회</span></div>' +
+        '<div class="pc-phone">' + esc(formatPhone(c.phone)) + ' · ' + esc(carrierPath(c)) + '</div>' +
+        (c.family ? '<div class="pc-family">👥 ' + esc(c.family) + '</div>' : '') +
         '<div class="tag-row">' + ((c.tags || []).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') || '<span class="muted-text">태그 없음</span>') + '</div>' +
       '</div>' +
       '<button class="btn small ghost nowrap" data-action="customer-detail" data-id="' + c.id + '">전체 이력</button>' +
@@ -101,10 +104,76 @@ function renderQuickResults(q) {
     (found.length > shown.length ? '<div class="quick-empty">외 ' + (found.length - shown.length) + '명이 더 있습니다. 아래 목록에서 확인해 주세요.</div>' : '');
 }
 
+const CUSTOMER_VIEWS = [
+  { key: '전체', label: '전체' },
+  { key: '월별', label: '월별' },
+  { key: '연간', label: '1년치' }
+];
+
+function customerViewNavHtml(view, month) {
+  const year = String(month || '').slice(0, 4);
+  let nav = '';
+  if (view === '월별') {
+    nav = '<div class="month-nav">' +
+      '<button data-action="customer-month" data-delta="-1" aria-label="이전 달">‹</button>' +
+      '<strong>' + monthLabel(month) + '</strong>' +
+      '<button data-action="customer-month" data-delta="1" aria-label="다음 달">›</button>' +
+      '<input class="month-input" type="month" data-change="customer-month-pick" value="' + esc(month) + '" aria-label="월 선택">' +
+      '<button class="today-btn" data-action="customer-this-month">이번 달</button>' +
+    '</div>';
+  } else if (view === '연간') {
+    nav = '<div class="month-nav">' +
+      '<button data-action="customer-year" data-delta="-1" aria-label="이전 해">‹</button>' +
+      '<strong>' + year + '년</strong>' +
+      '<button data-action="customer-year" data-delta="1" aria-label="다음 해">›</button>' +
+      '<span class="muted-text nowrap" style="font-size:11.5px">월을 누르면 그 달 보기로 이동합니다</span>' +
+    '</div>';
+  }
+  return '<section class="view-bar">' +
+    '<div class="view-switch">' + CUSTOMER_VIEWS.map(function (v) {
+      return '<button class="chip' + (view === v.key ? ' active' : '') + '" data-action="customer-view" data-view="' + v.key + '">' + v.label + '</button>';
+    }).join('') + '</div>' + nav + '</section>';
+}
+
+function customerMonthSummaryHtml(month) {
+  const st = customerMonthStats(month);
+  return '<div class="stat-grid stat-grid-3">' +
+    '<div class="stat-card"><div><span class="stat-label">신규 고객</span><strong class="stat-value">' + st.newCount + '<span>명</span></strong><span class="stat-delta">' + monthLabel(month) + ' 가입 기준</span></div></div>' +
+    '<div class="stat-card"><div><span class="stat-label">방문 고객</span><strong class="stat-value">' + st.visitCount + '<span>명</span></strong><span class="stat-delta">상담·개통·예약 기준</span></div></div>' +
+    '<div class="stat-card"><div><span class="stat-label">이 달 고객</span><strong class="stat-value">' + st.count + '<span>명</span></strong><span class="stat-delta">신규 + 방문 (중복 제외)</span></div></div>' +
+  '</div>';
+}
+
+function customerAnnualTableHtml(year) {
+  let rows = '';
+  for (let m = 1; m <= 12; m += 1) {
+    const key = year + '-' + pad2(m);
+    const st = customerMonthStats(key);
+    const acts = DB.activations.filter(function (a) { return monthKey(a.date) === key; }).length;
+    rows += '<tr class="row-click" data-action="customer-month-open" data-month="' + key + '">' +
+      '<td class="nowrap"><strong>' + m + '월</strong></td>' +
+      '<td class="num">' + st.newCount + '명</td>' +
+      '<td class="num">' + st.visitCount + '명</td>' +
+      '<td class="num">' + acts + '건</td>' +
+    '</tr>';
+  }
+  return '<section class="card">' +
+    '<div class="card-head"><h3>' + esc(year) + '년 월별 요약</h3><span class="sub">신규·방문 고객과 개통 건수</span></div>' +
+    '<div class="table-wrap"><table class="table annual-table"><thead><tr><th>월</th><th>신규 고객</th><th>방문 고객</th><th>개통</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+  '</section>';
+}
+
 function renderCustomers(params) {
   App.customerFilter = params.filter || '전체';
   const filter = App.customerFilter;
   App.customerListQuery = typeof params.q === 'string' ? params.q : '';
+
+  const view = params.view && CUSTOMER_VIEWS.some(function (v) { return v.key === params.view; })
+    ? params.view
+    : (App.customerView || '전체');
+  App.customerView = view;
+  const month = /^\d{4}-\d{2}$/.test(String(params.month || '')) ? params.month : (App.customerMonth || monthKey(todayISO()));
+  App.customerMonth = month;
 
   const total = DB.customers.length;
   const countOf = function (s) { return DB.customers.filter(function (c) { return c.status === s; }).length; };
@@ -115,6 +184,24 @@ function renderCustomers(params) {
     { key: '보관', count: countOf('보관') }
   ];
 
+  const listCard = '<section class="card">' +
+      '<div class="list-toolbar">' +
+        '<div class="filter-chips">' + filters.map(function (f) {
+          return '<button class="chip' + (filter === f.key ? ' active' : '') + '" data-action="customer-filter" data-filter="' + f.key + '">' + f.key + ' <span class="cnt">' + f.count + '</span></button>';
+        }).join('') + '</div>' +
+        '<div class="toolbar-right">' +
+          '<input class="search-input" id="customer-list-search" type="search" placeholder="목록 검색 (이름·번호·태그)" value="' + esc(App.customerListQuery || '') + '" aria-label="고객 목록 검색">' +
+          '<span class="muted-text nowrap" id="table-count">' + total + '명</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="table-wrap">' +
+        '<table class="table table-stack">' +
+          '<thead><tr><th>고객</th><th>연락처</th><th>통신사 (이전 → 현)</th><th>최근 개통</th><th>진행 중</th><th>상태 · 개통횟수</th><th style="text-align:right">관리</th></tr></thead>' +
+          '<tbody id="customer-rows">' + customerRows() + '</tbody>' +
+        '</table>' +
+      '</div>' +
+    '</section>';
+
   return '' +
     '<section class="page-head">' +
       '<div><h2>고객관리</h2><p class="page-sub">고객이 오면 이름이나 번호 뒷자리만 입력하세요. 성향과 진행 중인 업무가 바로 보입니다.</p></div>' +
@@ -123,6 +210,8 @@ function renderCustomers(params) {
         '<button class="btn primary" data-action="customer-add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>신규 고객</button>' +
       '</div>' +
     '</section>' +
+
+    customerViewNavHtml(view, month) +
 
     '<section class="quick-card">' +
       '<div class="quick-head"><div><h3>빠른 고객 조회</h3><p>이름 · 전화번호 뒷자리 4자리 · 성향 태그로 즉시 찾기</p></div>' +
@@ -136,30 +225,18 @@ function renderCustomers(params) {
       '<div class="quick-results" id="quick-results"></div>' +
     '</section>' +
 
-    '<section class="card">' +
-      '<div class="list-toolbar">' +
-        '<div class="filter-chips">' + filters.map(function (f) {
-          return '<button class="chip' + (filter === f.key ? ' active' : '') + '" data-action="customer-filter" data-filter="' + f.key + '">' + f.key + ' <span class="cnt">' + f.count + '</span></button>';
-        }).join('') + '</div>' +
-        '<div class="toolbar-right">' +
-          '<input class="search-input" id="customer-list-search" type="search" placeholder="목록 검색 (이름·번호·태그)" value="' + esc(App.customerListQuery || '') + '" aria-label="고객 목록 검색">' +
-          '<span class="muted-text nowrap" id="table-count">' + total + '명</span>' +
-        '</div>' +
-      '</div>' +
-      '<div class="table-wrap">' +
-        '<table class="table table-stack">' +
-          '<thead><tr><th>고객</th><th>연락처</th><th>통신사</th><th>최근 개통</th><th>진행 중</th><th>상태</th><th style="text-align:right">관리</th></tr></thead>' +
-          '<tbody id="customer-rows">' + customerRows() + '</tbody>' +
-        '</table>' +
-      '</div>' +
-    '</section>';
+    (view === '연간'
+      ? customerAnnualTableHtml(String(month).slice(0, 4))
+      : (view === '월별' ? customerMonthSummaryHtml(month) : '') + listCard);
 }
 
 function filteredCustomers() {
   const q = String(App.customerListQuery || '').trim();
   const dq = digits(q);
+  const monthIds = App.customerView === '월별' ? customerMonthStats(App.customerMonth).ids : null;
   return DB.customers.filter(function (c) {
     if (App.customerFilter && App.customerFilter !== '전체' && c.status !== App.customerFilter) return false;
+    if (monthIds && !monthIds[c.id]) return false;
     if (!q) return true;
     return c.name.indexOf(q) !== -1 || (dq && digits(c.phone).indexOf(dq) !== -1) || (c.tags || []).some(function (t) { return t.indexOf(q) !== -1; });
   }).sort(function (a, b) {
@@ -193,10 +270,12 @@ function customerRows() {
         '<div class="cc-tags">' + ((c.tags || []).slice(0, 2).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') || '') + '</div></div>' +
       '</div></td>' +
       '<td data-label="연락처"><a href="tel:' + esc(digits(c.phone)) + '" style="font-variant-numeric:tabular-nums">' + esc(formatPhone(c.phone)) + '</a></td>' +
-      '<td data-label="통신사">' + esc(c.carrier) + '</td>' +
+      '<td data-label="통신사">' + esc(carrierPath(c)) +
+        (customerJoinType(c) ? '<div><span class="badge ' + joinTypeTone(customerJoinType(c)) + ' no-dot" style="font-size:10px">' + esc(customerJoinType(c)) + '</span></div>' : '') + '</td>' +
       '<td data-label="최근 개통">' + (device ? '<span class="nowrap">' + esc(clip(device.device, 16)) + '</span><br><span class="muted-text">' + fmtDate(device.date) + ' · ' + esc(device.type) + '</span>' : '<span class="muted-text">—</span>') + '</td>' +
       '<td data-label="진행 중">' + (snap.pendingCount ? '<span class="badge warn">' + snap.pendingCount + '건</span>' : '<span class="muted-text">—</span>') + '</td>' +
-      '<td data-label="상태">' + statusBadge(c.status) + '</td>' +
+      '<td data-label="상태"><div class="status-cell">' + statusBadge(c.status) +
+        '<span class="badge ' + (customerActivationCount(c.id) >= 2 ? 'violet' : (customerActivationCount(c.id) ? 'info' : 'muted')) + ' no-dot act-count">' + customerActivationCount(c.id) + '회</span></div></td>' +
       '<td class="row-actions-cell" data-label=""><div class="row-actions">' +
         '<button class="icon-mini" data-action="customer-detail" data-id="' + c.id + '" title="전체 이력" aria-label="전체 이력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg></button>' +
         '<button class="icon-mini" data-action="customer-edit" data-id="' + c.id + '" title="수정" aria-label="수정"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>' +
@@ -250,9 +329,14 @@ function openCustomerForm(id, prefillName) {
           field('이름', 'name', c ? c.name : (prefillName || ''), { required: true, placeholder: '예) 김민수' }) +
           field('연락처', 'phone', c ? c.phone : '', { required: true, type: 'tel', placeholder: '010-0000-0000' }) +
           field('생년월일', 'birth', c ? c.birth : '', { type: 'date' }) +
-          selectField('통신사', 'carrier', c ? c.carrier : 'SKT', CARRIERS) +
+          '<label class="field"><span>이전 통신사</span><select name="prevCarrier">' + carrierOptionsHtml(c ? prevCarrierOf(c) : '', '선택 안 함 (신규 010)') + '</select>' +
+            '<span class="hint">번호이동 전에 쓰던 통신사</span></label>' +
+          '<label class="field"><span>현 통신사</span><select name="currentCarrier">' + carrierOptionsHtml(c ? carrierOf(c) : 'SKT', '선택 안 함') + '</select>' +
+            '<span class="hint">지금(개통 후) 쓰는 통신사</span></label>' +
+          joinTypeChips('joinType', c ? customerJoinType(c) : '', { hint: '하나만 선택 · 개통 등록의 기본 가입유형으로 이어집니다.' }) +
           selectField('상태', 'status', c ? c.status : '정상', CUSTOMER_STATUSES) +
           field('가입일', 'joinDate', c ? c.joinDate : todayISO(), { type: 'date' }) +
+          field('기고객 · 가족 관계', 'family', c ? c.family : '', { full: true, placeholder: '예) 김민수님 배우자 / 기존 고객 홍길동 가족' }) +
         '</div>' +
         '<label class="field"><span>성향 태그</span>' +
           '<input name="tags" aria-label="성향 태그" value="' + esc(c && c.tags ? c.tags.join(', ') : '') + '" placeholder="예) VIP, 기계변경 잦음, 어르신">' +
@@ -320,8 +404,10 @@ function openCustomerDetail(id) {
     '<div class="modal-body">' +
       '<div class="profile-summary">' +
         '<div class="avatar">' + avatarOf(c.name) + '</div>' +
-        '<div class="ps-main"><div class="ps-name">' + esc(c.name) + ' ' + statusBadge(c.status) + '</div>' +
-          '<div class="ps-sub">' + esc(formatPhone(c.phone)) + ' · ' + esc(c.carrier) + (c.joinDate ? ' · 가입 ' + fmtDate(c.joinDate) : '') + '</div>' +
+        '<div class="ps-main"><div class="ps-name">' + esc(c.name) + ' ' + statusBadge(c.status) +
+          (customerJoinType(c) ? ' <span class="badge ' + joinTypeTone(customerJoinType(c)) + ' no-dot">' + esc(customerJoinType(c)) + '</span>' : '') +
+          ' <span class="badge muted no-dot act-count">' + customerActivationCount(c.id) + '회</span></div>' +
+          '<div class="ps-sub">' + esc(formatPhone(c.phone)) + ' · ' + esc(carrierPath(c)) + (c.joinDate ? ' · 가입 ' + fmtDate(c.joinDate) : '') + '</div>' +
           '<div class="tag-row" style="margin-top:5px">' + ((c.tags || []).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') || '<span class="muted-text">태그 없음</span>') + '</div>' +
         '</div>' +
         '<a class="btn small" href="tel:' + esc(digits(c.phone)) + '">📞 전화</a>' +
@@ -329,13 +415,15 @@ function openCustomerDetail(id) {
 
       '<div class="detail-section"><h4>성향 · 주의사항</h4><div class="memo-box">' + (c.memo ? esc(c.memo) : '등록된 메모가 없습니다.') + '</div></div>' +
 
+      '<div class="detail-section"><h4>기고객 · 가족 관계</h4><div class="memo-box">' + (c.family ? esc(c.family) : '등록된 가족 관계가 없습니다.') + '</div></div>' +
+
       '<div class="detail-section"><h4>마지막 개통 단말기</h4>' + (device
         ? '<ul class="detail-list"><li><span class="dl-date">' + fmtDate(device.date) + '</span><div class="dl-main"><strong>' + esc(device.device) + '</strong><span>' + esc(device.type) + (device.plan ? ' · ' + esc(device.plan) : '') + '</span></div></li></ul>'
         : '<div class="empty-mini">개통 이력이 없습니다.</div>') + '</div>' +
 
       '<div class="detail-section"><h4>진행 중 업무 (' + pending.length + ')</h4>' + list(pending, '진행 중인 업무가 없습니다.') + '</div>' +
       '<div class="detail-section"><h4>상담 이력</h4>' + list(consults, '상담 기록이 없습니다.') + '</div>' +
-      '<div class="detail-section"><h4>개통 이력</h4>' + list(activations, '개통 이력이 없습니다.') + '</div>' +
+      '<div class="detail-section"><h4>개통 이력 (' + snap.activations.length + '회)</h4>' + list(activations, '개통 이력이 없습니다.') + '</div>' +
       '<div class="detail-section"><h4>메모</h4><p class="muted-text">' + (c.address ? '주소: ' + esc(c.address) + ' · ' : '') + (c.birth ? '생년월일: ' + fmtDate(c.birth) : '') + '</p></div>' +
     '</div>' +
     '<div class="modal-foot">' +
@@ -367,7 +455,49 @@ ACTIONS['customer-detail-top'] = function (el) {
 };
 ACTIONS['customer-filter'] = function (el) {
   App.customerFilter = el.dataset.filter || '전체';
-  navigate('customers', { filter: App.customerFilter });
+  navigate('customers', { filter: App.customerFilter, view: App.customerView, month: App.customerMonth });
+};
+ACTIONS['join-type-pick'] = function (el) {
+  const box = el.closest('[data-join-chips]');
+  if (!box) return;
+  const input = box.querySelector('input[type="hidden"]');
+  const next = input && input.value === el.dataset.value ? '' : (el.dataset.value || '');
+  if (input) input.value = next;
+  box.querySelectorAll('[data-action="join-type-pick"]').forEach(function (b) {
+    b.classList.toggle('on', b.dataset.value === next);
+  });
+};
+ACTIONS['customer-view'] = function (el) {
+  App.customerView = el.dataset.view || '전체';
+  navigate('customers', { view: App.customerView, month: App.customerMonth, filter: App.customerFilter });
+};
+ACTIONS['customer-month'] = function (el) {
+  App.customerView = '월별';
+  App.customerMonth = shiftMonth(App.customerMonth || monthKey(todayISO()), Number(el.dataset.delta) || 0);
+  navigate('customers', { view: '월별', month: App.customerMonth, filter: App.customerFilter });
+};
+ACTIONS['customer-year'] = function (el) {
+  const cur = Number(String(App.customerMonth || monthKey(todayISO())).slice(0, 4));
+  const year = cur + (Number(el.dataset.delta) || 0);
+  App.customerView = '연간';
+  App.customerMonth = year + '-' + String(App.customerMonth || monthKey(todayISO())).slice(5, 7);
+  navigate('customers', { view: '연간', month: App.customerMonth, filter: App.customerFilter });
+};
+ACTIONS['customer-this-month'] = function () {
+  App.customerView = '월별';
+  App.customerMonth = monthKey(todayISO());
+  navigate('customers', { view: '월별', month: App.customerMonth, filter: App.customerFilter });
+};
+ACTIONS['customer-month-open'] = function (el) {
+  App.customerView = '월별';
+  App.customerMonth = el.dataset.month || monthKey(todayISO());
+  navigate('customers', { view: '월별', month: App.customerMonth, filter: App.customerFilter });
+};
+CHANGES['customer-month-pick'] = function (el) {
+  if (!el.value) return;
+  App.customerView = '월별';
+  App.customerMonth = el.value;
+  navigate('customers', { view: '월별', month: el.value, filter: App.customerFilter });
 };
 ACTIONS['customer-csv'] = function () {
   if (!DB.customers.length) { toast('내보낼 고객이 없습니다.', 'error'); return; }
@@ -439,7 +569,11 @@ function createCustomerRecord(vals) {
     id: uid('c'),
     name: name,
     phone: formatPhone(phone),
-    carrier: String(vals.carrier || 'SKT'),
+    carrier: String(vals.currentCarrier || vals.carrier || 'SKT'),
+    currentCarrier: String(vals.currentCarrier || vals.carrier || 'SKT'),
+    prevCarrier: String(vals.prevCarrier || ''),
+    joinType: JOIN_TYPES.indexOf(String(vals.joinType || '')) !== -1 ? String(vals.joinType) : '',
+    family: String(vals.family || '').trim(),
     status: '정상',
     tags: splitTags(vals.tags),
     memo: String(vals.memo || '').trim(),
@@ -502,10 +636,15 @@ FORMS['customer-save'] = function (form) {
   const dup = DB.customers.find(function (c) { return c.id !== id && digits(c.phone) === digits(phone); });
   if (dup && !confirmDo('같은 번호로 등록된 고객이 있습니다: ' + dup.name + ' 고객\n그래도 저장할까요?')) return;
 
+  const currentCarrier = String(fd.get('currentCarrier') || '');
   const payload = {
     name: name,
     phone: formatPhone(phone),
-    carrier: String(fd.get('carrier') || 'SKT'),
+    carrier: currentCarrier,
+    currentCarrier: currentCarrier,
+    prevCarrier: String(fd.get('prevCarrier') || ''),
+    joinType: JOIN_TYPES.indexOf(String(fd.get('joinType') || '')) !== -1 ? String(fd.get('joinType')) : '',
+    family: String(fd.get('family') || '').trim(),
     status: String(fd.get('status') || '정상'),
     tags: splitTags(fd.get('tags')),
     memo: String(fd.get('memo') || '').trim(),

@@ -13,7 +13,7 @@ const CUSTOMER_STATUSES = ['정상', '이탈', '보관'];
 const CHANGE_KINDS = ['요금제 변경', '해지', '대납', 'A/S'];
 const ACC_STATUSES = ['주문접수', '도착완료', '전달완료'];
 const CHANNELS = ['방문', '전화', '문자', '카카오톡'];
-const TAG_SUGGESTIONS = ['VIP', '신규', '장기고객', '어르신', '자녀', '법인', '기계변경 잦음', '요금제 상담', '해지방어', '제휴카드', '중고폰', '보호자 연락'];
+const TAG_SUGGESTIONS = ['VIP', '신규', '단골', '장기고객', '어르신', '자녀', '법인', '기계변경 잦음', '요금제 상담', '해지방어', '제휴카드', '중고폰', '보호자 연락'];
 
 const ACTIONS = {};
 const FORMS = {};
@@ -256,6 +256,63 @@ const PLAN_SEGMENT_MAP = [
   ['웰컴 1', '37K']
 ];
 const PLAN_OUT_OF_TARGET = ['베이직 1.4GB', '베이직 600MB', '음성 18.7', '음성 12.1', '키즈 24', '키즈 20', '키즈 13'];
+/*
+ * KT 요금제 마스터 (요금제명 · 월정액 · 구간)
+ *   · 2026-07-01 KT 통합요금제 개편 이후 판매 중인 초이스·베이직 라인업과
+ *     telnara-SC 요금제 표(2026-11 확인: 키즈·음성·웰컴)를 합쳤습니다.
+ *   · 초이스 90/110/130 은 OTT·디바이스 등 '혜택 택1' 상품이라 keywords 로 함께 찾습니다.
+ *   · keywords 는 검색용 낱말일 뿐, 요금제명은 name 그대로 저장됩니다.
+ *   · 구간(segment)은 telnara 단가표·MRA 포인트 기준(5단계)입니다.
+ */
+const KT_PLANS = [
+  { name: '초이스130', price: 130000, segment: '120K', keywords: ['초이스 프리미엄', '유튜브 프리미엄', '넷플릭스', '디즈니+', '티빙', '지니', '밀리', '위버스', '디바이스', '가전구독', '구글 AI Plus'] },
+  { name: '초이스 더블', price: 120000, segment: '120K', keywords: ['유튜브+넷플릭스', '유튜브+디바이스', '디즈니+폰케어'] },
+  { name: '초이스110', price: 110000, segment: '110K', keywords: ['초이스 스페셜', '유튜브 프리미엄', '넷플릭스', '디즈니+', '티빙', '지니', '밀리', '위버스', '디바이스', '가전구독', '구글 AI Plus'] },
+  { name: '베이직100', price: 100000, segment: '90K', keywords: ['스페셜'] },
+  { name: '초이스90', price: 90000, segment: '90K', keywords: ['초이스 베이직', '유튜브 프리미엄', '넷플릭스', '디즈니+', '티빙', '지니', '밀리', '위버스', '디바이스', '가전구독', '구글 AI Plus'] },
+  { name: '베이직80', price: 80000, segment: '69K', keywords: [] },
+  { name: '베이직110GB', price: 69000, segment: '69K', keywords: ['심플 110GB'] },
+  { name: '베이직90GB', price: 67000, segment: '61K', keywords: ['심플 90GB'] },
+  { name: '베이직70GB', price: 65000, segment: '61K', keywords: ['심플 70GB'] },
+  { name: '베이직50GB', price: 63000, segment: '61K', keywords: ['심플 50GB'] },
+  { name: '베이직30GB', price: 61000, segment: '61K', keywords: ['심플 30GB'] },
+  { name: '웰컴 5', price: 59000, segment: '69K', keywords: [] },
+  { name: '베이직21GB', price: 58000, segment: '55K', keywords: ['슬림 21GB'] },
+  { name: '베이직14GB', price: 55000, segment: '55K', keywords: ['슬림 14GB'] },
+  { name: '베이직10GB', price: 50000, segment: '37K', keywords: ['슬림 10GB'] },
+  { name: '웰컴 3', price: 49000, segment: '55K', keywords: [] },
+  { name: '베이직7GB', price: 45000, segment: '37K', keywords: ['슬림 7GB'] },
+  { name: '웰컴 1', price: 39000, segment: '37K', keywords: [] },
+  { name: '키즈 38', price: 38000, segment: '61K', keywords: ['키즈'] },
+  { name: '베이직4GB', price: 37000, segment: '37K', keywords: ['슬림 4GB'] },
+  { name: '베이직1.4GB', price: 33000, segment: '37K', keywords: [] },
+  { name: '베이직600MB', price: 28900, segment: '37K', keywords: [] },
+  { name: '키즈 28', price: 28000, segment: '37K', keywords: ['키즈'] },
+  { name: '키즈 24', price: 24000, segment: '37K', keywords: ['키즈'] },
+  { name: '키즈 20', price: 20000, segment: '37K', keywords: ['키즈'] },
+  { name: '음성 18.7', price: 18700, segment: '37K', keywords: ['음성'] },
+  { name: '키즈 13', price: 13000, segment: '37K', keywords: ['키즈'] },
+  { name: '음성 12.1', price: 12100, segment: '37K', keywords: ['음성'] }
+];
+function planNameNorm(v) { return String(v == null ? '' : v).replace(/\s+/g, '').toUpperCase(); }
+function ktPlanByName(v) {
+  const norm = planNameNorm(v);
+  if (!norm) return null;
+  return KT_PLANS.find(function (p) { return planNameNorm(p.name) === norm; }) || null;
+}
+/* 요금제 검색 — 이름·월정액·구간·검색어 어느 것으로든 찾습니다. (예: '유튜브', '80', '61K') */
+function searchKtPlans(query) {
+  const tokens = String(query == null ? '' : query).trim().toUpperCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return KT_PLANS.slice();
+  return KT_PLANS.filter(function (p) {
+    const hay = [p.name, String(p.price), p.segment].concat(p.keywords || []).join(' ').toUpperCase();
+    const compact = hay.replace(/[\s,]/g, '');
+    return tokens.every(function (t) {
+      const tk = t.replace(/[\s,]/g, '');
+      return hay.indexOf(t) !== -1 || compact.indexOf(tk) !== -1;
+    });
+  });
+}
 function planNorm(plan) {
   return String(plan == null ? '' : plan).replace(/\s+/g, ' ').trim().toUpperCase();
 }
@@ -269,6 +326,8 @@ function planMapHit(plan) {
   return null;
 }
 function planSegment(plan) {
+  const kt = ktPlanByName(plan);
+  if (kt) return kt.segment;
   const hit = planMapHit(plan);
   if (hit) { const row = PLAN_SEGMENT_MAP.find(function (r) { return r[0] === hit; }); return row ? row[1] : ''; }
   const nums = String(plan || '').match(/\d[\d,]*/g) || [];
@@ -721,6 +780,17 @@ function migrate(raw) {
   if (droppedList.length) {
     out.unitPrices = out.unitPrices.filter(function (r) { return !r || droppedCodes[String(r.code || '')] !== true; });
   }
+  // 고객 통신사 분리(이전/현) · 가입유형 · 기고객·가족관계 — 예전 자료는 carrier 를 현 통신사로 옮깁니다.
+  out.customers = out.customers.filter(function (c) { return c && typeof c === 'object'; }).map(function (c) {
+    const legacy = String(c.carrier || '').trim();
+    const cur = String(c.currentCarrier || '').trim();
+    c.currentCarrier = cur || legacy;
+    c.prevCarrier = String(c.prevCarrier || '').trim();
+    if (c.currentCarrier) c.carrier = c.currentCarrier;
+    c.joinType = JOIN_TYPES.indexOf(String(c.joinType || '')) !== -1 ? String(c.joinType) : '';
+    c.family = String(c.family || '').trim();
+    return c;
+  });
   const s = out.settings && typeof out.settings === 'object' && !Array.isArray(out.settings) ? out.settings : {};
   const rate = Number(s.taxRate);
   out.settings = { taxRate: isFinite(rate) && rate > 0 && rate < 1 ? rate : TAX_RATE_DEFAULT };
@@ -803,15 +873,17 @@ function seedData() {
 
   const customers = [
     {
-      id: 'c1', name: '김민수', phone: '010-2345-6789', carrier: 'SKT', status: '정상',
-      tags: ['VIP', '기계변경 잦음'],
+      id: 'c1', name: '김민수', phone: '010-2345-6789', carrier: 'SKT', currentCarrier: 'SKT', prevCarrier: 'SKT', joinType: '기변',
+      family: '이서연 고객 배우자', status: '정상',
+      tags: ['VIP', '단골', '기계변경 잦음'],
       memo: '삼성 제품을 선호하시고, 기기 변경 때 사은품(케이스·필름)을 꼭 챙겨달라고 하세요.\n전화 상담을 편하게 여기시고, 급한 건은 문자보다 전화가 빠릅니다.',
       joinDate: '2019-03-12', birth: '1982-07-08', address: '서울 마포구',
       deviceName: '갤럭시 S24 울트라', deviceDate: d(-25),
       createdAt: now, updatedAt: now, demo: true
     },
     {
-      id: 'c2', name: '이서연', phone: '010-8877-1234', carrier: 'KT', status: '정상',
+      id: 'c2', name: '이서연', phone: '010-8877-1234', carrier: 'KT', currentCarrier: 'KT', prevCarrier: '', joinType: '010',
+      family: '김민수 고객 배우자', status: '정상',
       tags: ['신규', '요금제 상담'],
       memo: '가족 결합 할인을 알아보는 중이에요. 문자 안내를 선호하고, 연락은 저녁 7시 이후가 좋습니다.',
       joinDate: d(-12), birth: '1995-01-21', address: '서울 서대문구',
@@ -819,7 +891,8 @@ function seedData() {
       createdAt: now, updatedAt: now, demo: true
     },
     {
-      id: 'c3', name: '박준호', phone: '010-5555-4321', carrier: 'LG U+', status: '이탈',
+      id: 'c3', name: '박준호', phone: '010-5555-4321', carrier: 'LG U+', currentCarrier: 'LG U+', prevCarrier: 'LG U+', joinType: '기변',
+      family: '', status: '이탈',
       tags: ['장기고객', '해지방어'],
       memo: '위약금에 민감합니다. 해지 상담 전 반드시 본인 확인 후 위약금을 다시 계산해 안내해 주세요.',
       joinDate: '2015-08-03', birth: '1979-11-02', address: '서울 은평구',
@@ -827,7 +900,8 @@ function seedData() {
       createdAt: now, updatedAt: now, demo: true
     },
     {
-      id: 'c4', name: '최영희', phone: '010-2233-9876', carrier: 'SKT', status: '정상',
+      id: 'c4', name: '최영희', phone: '010-2233-9876', carrier: 'SKT', currentCarrier: 'SKT', prevCarrier: 'KT', joinType: 'MNP',
+      family: '보호자(딸) 최하늘', status: '정상',
       tags: ['어르신', '보호자 연락'],
       memo: '요금제는 낮은 상품을 선호하세요. 중요한 안내는 보호자(딸)에게 함께 전달드립니다.',
       joinDate: '2021-11-19', birth: '1954-04-17', address: '서울 강서구',
@@ -835,7 +909,8 @@ function seedData() {
       createdAt: now, updatedAt: now, demo: true
     },
     {
-      id: 'c5', name: '정다은', phone: '010-3690-1470', carrier: 'KT', status: '보관',
+      id: 'c5', name: '정다은', phone: '010-3690-1470', carrier: 'KT', currentCarrier: 'KT', prevCarrier: 'LG U+', joinType: 'MNP',
+      family: '', status: '보관',
       tags: ['자녀', '중고폰'],
       memo: '중고폰은 상태가 좋은 것만 구매하세요. 예산은 30만원 이하로 생각하고 있습니다.',
       joinDate: '2023-05-30', birth: '2001-09-14', address: '서울 용산구',
@@ -843,7 +918,8 @@ function seedData() {
       createdAt: now, updatedAt: now, demo: true
     },
     {
-      id: 'c6', name: '한지훈', phone: '010-7777-8888', carrier: 'LG U+', status: '정상',
+      id: 'c6', name: '한지훈', phone: '010-7777-8888', carrier: 'LG U+', currentCarrier: 'LG U+', prevCarrier: 'SKT', joinType: '기변',
+      family: '법인 담당 김도윤', status: '정상',
       tags: ['법인', '제휴카드'],
       memo: '법인 명의라 세금계산서가 필요합니다. 담당자와는 단체 채팅방으로 소통합니다.',
       joinDate: '2022-01-10', birth: '1988-12-05', address: '서울 영등포구',
@@ -1147,6 +1223,59 @@ function ensureModelMaster(db) {
 }
 
 /* -------------------------------- 조회/집계 -------------------------------- */
+/* ---------------------- 고객 표시 도우미 (통신사·가입유형·개통횟수) ---------------------- */
+const CARRIER_OPTIONS = [{ value: '', label: '선택 안 함' }].concat(CARRIERS.map(function (c) { return { value: c, label: c }; }));
+function carrierOptionsHtml(selected, placeholder) {
+  let html = '<option value="">' + esc(placeholder || '선택 안 함') + '</option>';
+  CARRIERS.forEach(function (c) {
+    html += '<option value="' + esc(c) + '"' + (c === selected ? ' selected' : '') + '>' + esc(c) + '</option>';
+  });
+  return html;
+}
+function carrierOf(c) { return String((c && (c.currentCarrier || c.carrier)) || '').trim(); }
+function prevCarrierOf(c) { return String((c && c.prevCarrier) || '').trim(); }
+/* 이전 → 현 통신사 (같거나 한쪽만 있으면 하나만) */
+function carrierPath(c) {
+  const prev = prevCarrierOf(c);
+  const cur = carrierOf(c);
+  if (prev && cur && prev !== cur) return prev + ' → ' + cur;
+  return cur || prev || '—';
+}
+function customerJoinType(c) {
+  const jt = String((c && c.joinType) || '');
+  return JOIN_TYPES.indexOf(jt) !== -1 ? jt : '';
+}
+function joinTypeTone(jt) {
+  return jt === '010' ? 'info' : (jt === 'MNP' ? 'violet' : (jt === '기변' ? 'warn' : 'muted'));
+}
+function customerActivationCount(customerId) {
+  if (!customerId) return 0;
+  return (DB.activations || []).filter(function (a) { return a && a.customerId === customerId; }).length;
+}
+/* 고객관리 월별·연간 보기 — 한 달의 신규 고객과 방문(상담·개통·예약) 고객 */
+function customerMonthStats(key) {
+  const newIds = {};
+  const visitIds = {};
+  DB.customers.forEach(function (c) {
+    const d = c.joinDate || (c.createdAt || '').slice(0, 10);
+    if (monthKey(d) === key) newIds[c.id] = true;
+  });
+  DB.consultations.forEach(function (s) { if (s && monthKey(s.date) === key) visitIds[s.customerId] = true; });
+  DB.activations.forEach(function (a) { if (a && monthKey(a.date) === key) visitIds[a.customerId] = true; });
+  DB.reservations.forEach(function (r) { if (r && r.status !== '취소' && monthKey(r.date) === key) visitIds[r.customerId] = true; });
+  const ids = {};
+  Object.keys(newIds).forEach(function (id) { if (id) ids[id] = true; });
+  Object.keys(visitIds).forEach(function (id) { if (id) ids[id] = true; });
+  return {
+    newCount: Object.keys(newIds).length,
+    visitCount: Object.keys(visitIds).length,
+    newIds: newIds,
+    visitIds: visitIds,
+    ids: ids,
+    count: Object.keys(ids).length
+  };
+}
+
 function customerById(id) {
   if (!id) return null;
   return DB.customers.find(function (c) { return c.id === id; }) || null;
@@ -1295,7 +1424,8 @@ function dayItems(iso) {
     if (info.keep !== '변경' || info.date !== iso) return;
     items.push({
       kind: 'plan', id: a.id, time: '', title: '요금제 변경 가능',
-      customerId: a.customerId, memo: [a.device, a.plan].filter(Boolean).join(' · ')
+      customerId: a.customerId,
+      memo: [a.device, a.plan, a.planChangePlan ? '변경 예정 ' + a.planChangePlan : ''].filter(Boolean).join(' · ')
     });
   });
   DB.events.filter(function (e) { return e.date === iso; }).forEach(function (e) {
@@ -1470,11 +1600,11 @@ function exportJSON() {
   downloadBlob(new Blob([data], { type: 'application/json;charset=utf-8' }), 'CRM백업_' + todayISO() + '.json');
 }
 function exportCustomersCSV() {
-  const headers = ['이름', '연락처', '통신사', '상태', '성향태그', '성향·주의사항', '최근 개통 단말기', '가입일', '최근 상담일', '진행 중 업무'];
+  const headers = ['이름', '연락처', '이전통신사', '현통신사', '가입유형', '개통횟수', '기고객·가족관계', '상태', '성향태그', '성향·주의사항', '최근 개통 단말기', '가입일', '최근 상담일', '진행 중 업무'];
   const rows = DB.customers.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ko'); }).map(function (c) {
     const snap = customerSnapshot(c);
     return [
-      c.name, formatPhone(c.phone), c.carrier, c.status, (c.tags || []).join(' '), c.memo || '',
+      c.name, formatPhone(c.phone), prevCarrierOf(c), carrierOf(c), customerJoinType(c), customerActivationCount(c.id) + '회', c.family || '', c.status, (c.tags || []).join(' '), c.memo || '',
       snap.lastDevice ? snap.lastDevice.device + ' (' + fmtDate(snap.lastDevice.date) + ')' : '',
       c.joinDate || '', snap.consults[0] ? fmtDate(snap.consults[0].date) : '', snap.pendingCount + '건'
     ];
@@ -1491,7 +1621,7 @@ function field(label, name, value, opts) {
   const required = opts.required ? ' required' : '';
   const ph = opts.placeholder ? ' placeholder="' + esc(opts.placeholder) + '"' : '';
   const extra = opts.extra || '';
-  return '<label class="field"><span>' + esc(label) + (opts.required ? ' <em>*</em>' : '') + '</span>' +
+  return '<label class="field' + (opts.full ? ' full' : '') + '"><span>' + esc(label) + (opts.required ? ' <em>*</em>' : '') + '</span>' +
     '<input type="' + type + '" name="' + esc(name) + '" value="' + esc(value == null ? '' : value) + '"' + ph + required + extra + '>' +
     (opts.hint ? '<span class="hint">' + esc(opts.hint) + '</span>' : '') + '</label>';
 }
@@ -1505,6 +1635,20 @@ function selectField(label, name, value, options, opts) {
   });
   return html + '</select></label>';
 }
+/* 가입유형(기변 · 010 · MNP) 선택 칩 — 하나만 선택, 다시 누르면 해제 */
+function joinTypeChips(inputName, value, opts) {
+  opts = opts || {};
+  const cur = JOIN_TYPES.indexOf(String(value || '')) !== -1 ? String(value) : '';
+  return '<div class="field' + (opts.full ? ' full' : '') + '"><span>' + esc(opts.label || '가입유형') + '</span>' +
+    '<div class="join-chips" data-join-chips>' +
+      JOIN_TYPES.map(function (j) {
+        return '<button type="button" class="check-chip' + (j === cur ? ' on' : '') + '" data-action="join-type-pick" data-value="' + esc(j) + '">' + esc(j) + '</button>';
+      }).join('') +
+      '<input type="hidden" name="' + esc(inputName) + '" value="' + esc(cur) + '">' +
+    '</div>' +
+    (opts.hint ? '<span class="hint">' + esc(opts.hint) + '</span>' : '') + '</div>';
+}
+
 function textareaField(label, name, value, opts) {
   opts = opts || {};
   return '<label class="field' + (opts.full ? ' full' : '') + '"><span>' + esc(label) + '</span><textarea name="' + esc(name) + '" rows="' + (opts.rows || 3) + '" placeholder="' + esc(opts.placeholder || '') + '">' + esc(value || '') + '</textarea></label>';

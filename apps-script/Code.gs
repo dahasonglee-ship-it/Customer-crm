@@ -52,12 +52,12 @@ var CONFIG = {
 };
 
 var SHEETS = {
-  '고객': ['ID', '고객명', '전화번호', '통신사', '상태', '성향태그', '성향메모', '최근단말기', '가입일', '생년월일', '추소'],
+  '고객': ['ID', '고객명', '전화번호', '이전통신사', '현통신사', '가입유형', '개통횟수', '기고객·가족관계', '상태', '성향태그', '성향메모', '최근단말기', '가입일', '생년월일', '주소'],
   '개통': [
     'ID', '구분', '고객ID', '고객명', '단말기/상품', '요금제', '번호', '개통일', '상태', '메모',
     '모델명', '펫네임', '가입유형', '지원금유형', '요금제구간', '출고가', '공통지원금', '추가지원금', '고객결제',
     '할부금매장추가지원', '할부원금', '유심비', '추가대납', '리베합계', '세금', '세전마진', '총마진', '판매자', '점수', '정책',
-    '요금제유지/변경', '요금제기준일', '요금제변경가능일', '대납송금구분', '대납송금금액',
+    '요금제유지/변경', '요금제기준일', '요금제변경가능일', '변경예정요금제', '대납송금구분', '대납송금금액',
     '연동중고폰모델', '연동중고폰매입', '연동중고폰매출', '연동중고폰차액', '기본점수', '가점', '개통마진(세후)', '합산총마진', '개통유형'
   ],
   '변경대납': ['ID', '구분', '고객ID', '고객명', '제목', '금액', '예정일', '상태', '완료일', '메모'],
@@ -81,7 +81,7 @@ var META_KEYS = ['savedAt', 'savedBy', 'version', 'storeName'];
 
 // 처음 표를 만들 때만 적용하는 열 너비(픽셀). 긴 글 열만 넓게 잡습니다.
 var COLUMN_WIDTHS = {
-  '고객': { base: 115, wide: { 7: 340, 8: 210 } },
+  '고객': { base: 115, wide: { 8: 180, 11: 340, 12: 210 } },
   '개통': { base: 105, wide: { 5: 190, 10: 200, 29: 220, 35: 170 } },
   '변경대납': { base: 110, wide: { 5: 230, 10: 240 } },
   '악세사리': { base: 110, wide: { 4: 230, 8: 220 } },
@@ -198,6 +198,10 @@ function writeBackup_(db, savedAt, storeName) {
 
   var nameById = {};
   customers.forEach(function (c) { if (c && c.id) nameById[c.id] = c.name || ''; });
+  var actCountById = {};
+  activations.forEach(function (a) {
+    if (a && a.customerId) actCountById[a.customerId] = (actCountById[a.customerId] || 0) + 1;
+  });
   var nameOf = function (id) { return id ? (nameById[id] || '고객 미지정') : '고객 미지정'; };
   var s = function (v) { return v == null ? '' : String(v); };
   var n = function (v) { return v === '' || v == null || isNaN(Number(v)) ? '' : Number(v); };
@@ -218,7 +222,9 @@ function writeBackup_(db, savedAt, storeName) {
     .sort(function (a, b) { return s(a.name).localeCompare(s(b.name), 'ko'); })
     .map(function (c) {
       return [
-        s(c.id), s(c.name), s(c.phone), s(c.carrier), s(c.status),
+        s(c.id), s(c.name), s(c.phone),
+        s(c.prevCarrier), s(c.currentCarrier || c.carrier), s(c.joinType),
+        actCountById[c.id] || 0, s(c.family), s(c.status),
         isArray_(c.tags) ? c.tags.join(' / ') : s(c.tags),
         s(c.memo), lastDevice(c), s(c.joinDate), s(c.birth), s(c.address)
       ];
@@ -244,7 +250,7 @@ function writeBackup_(db, savedAt, storeName) {
         n(a.rebateSum), n(a.tax), n(a.marginBeforeTax), n(a.margin), s(a.seller), n(a.score),
         names.join(' / '),
         a.planKeep === '변경' ? '변경' : '유지', s(a.planBasis),
-        s(a.planChangeDate), s(a.payKind), n(a.payAmount),
+        s(a.planChangeDate), s(a.planChangePlan), s(a.payKind), n(a.payAmount),
         s(a.usedPhoneModel), n(a.usedPhoneBuy), n(a.usedPhoneSell),
         n((Number(a.usedPhoneSell) || 0) - (Number(a.usedPhoneBuy) || 0)),
         n(a.baseScore), n(a.bonusScore),
