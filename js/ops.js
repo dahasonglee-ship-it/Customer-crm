@@ -866,6 +866,7 @@ function autoPolicyCandidates(segment, joinType, model, supportType) {
   return recommendPolicies(month, segment, joinType, model)
     .filter(function (r) {
       if (AUTO_POLICY_CODES.indexOf(r.policy.code) === -1) return false;
+      if (!amountNum(r.amount)) return false; // 0원짜리는 슬롯을 채우지 않습니다.
       return policySupports(r.policy, supportType);
     })
     .sort(function (a, b) {
