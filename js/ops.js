@@ -761,6 +761,8 @@ function planSuggestBind(form) {
   form.querySelectorAll('[data-plan-input]').forEach(function (inp) {
     const field = inp.dataset.planInput === 'next' ? 'next' : 'main';
     const box = form.querySelector('[data-plan-suggest="' + field + '"]');
+    // 목록을 누를 때 입력칸이 먼저 blur 되어 목록이 사라지지 않게 합니다.
+    if (box) box.addEventListener('mousedown', function (e) { e.preventDefault(); });
     inp.addEventListener('focus', function () { planSuggestRender(form, field); });
     inp.addEventListener('input', function () { planSuggestRender(form, field); });
     inp.addEventListener('keydown', function (e) { if (e.key === 'Escape' && box) box.hidden = true; });
