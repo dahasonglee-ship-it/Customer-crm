@@ -1,12 +1,16 @@
 'use strict';
 /* ==========================================================================
-   개통 · 변경·해지·대납 · 악세사리 · 제휴카드/중고폰
+   개통고객 (무선·유선 개통 정산 · 변경·해지·대납 · 제휴카드·중고폰)
+   + 악세사리 전용 화면(별도 메뉴)
    + 개통 정산 원장 (단가표 연동 · 정책 8슬롯 · 마진/세금 자동계산)
    ========================================================================== */
 
 VIEWS.ops = { render: renderOps, after: afterOps };
+VIEWS.accessories = { render: renderAccessories, after: afterOps };
 
-const OPS_TABS = ['무선 개통', '유선 개통', '변경·해지·대납', '악세사리', '제휴카드·중고폰'];
+/* 개통고객 메뉴에서 보이는 탭 — 악세사리는 별도 메뉴로 분리되었습니다. */
+const OPS_MENU_TABS = ['무선 개통', '유선 개통', '변경·해지·대납', '제휴카드·중고폰'];
+const ACC_TAB = '악세사리';
 const OPS_VIEWS = [
   { key: '전체', label: '전체' },
   { key: '월별', label: '월별' },
@@ -90,14 +94,22 @@ function hasSettle(a) {
 }
 
 function renderOps(params) {
-  const tab = params.tab && OPS_TABS.indexOf(params.tab) !== -1 ? params.tab : (App.opsTab || '무선 개통');
+  const accScreen = App.route === 'accessories' || params.tab === ACC_TAB;
+  let tab;
+  if (accScreen) {
+    tab = ACC_TAB;
+  } else if (params.tab && OPS_MENU_TABS.indexOf(params.tab) !== -1) {
+    tab = params.tab;
+  } else {
+    tab = OPS_MENU_TABS.indexOf(App.opsTab) !== -1 ? App.opsTab : '무선 개통';
+  }
   App.opsTab = tab;
   App.opsStatus = params.status || '전체';
   if (typeof params.kind === 'string') App.opsKind = params.kind;
   if (!App.opsKind) App.opsKind = '전체';
   if (tab !== '제휴카드·중고폰') App.opsKind = '전체';
 
-  const tabsHtml = OPS_TABS.map(function (t) {
+  const tabsHtml = OPS_MENU_TABS.map(function (t) {
     const pending = opsTabPending(t);
     return '<button class="tab' + (t === tab ? ' active' : '') + '" data-action="ops-tab" data-tab="' + t + '">' + t +
       '<span class="cnt' + (pending ? ' hot' : '') + '">' + opsTabCount(t) + '</span></button>';
@@ -145,9 +157,13 @@ function renderOps(params) {
       '<div class="table-wrap">' + opsTable(tab) + '</div>' +
     '</section>';
 
+  const headText = tab === ACC_TAB
+    ? { title: '악세사리', sub: '악세사리 주문을 받고 입고·전달 상태를 바꿔 보세요. 주문접수 → 도착완료 → 전달완료 순서로 관리합니다.' }
+    : { title: '개통고객', sub: '무선·유선 개통과 정산, 변경·해지·대납, 제휴카드·중고폰 업무를 한 곳에서 처리하세요. 개통 건은 단가표·정책과 연결해 마진까지 자동으로 계산합니다.' };
+
   return '' +
     '<section class="page-head">' +
-      '<div><h2>개통·변경·악세사리</h2><p class="page-sub">매장에서 처리할 업무를 한 곳에서 등록하고 상태를 바꿔 보세요. 개통 건은 단가표·정책과 연결해 마진까지 자동으로 계산합니다.</p></div>' +
+      '<div><h2>' + headText.title + '</h2><p class="page-sub">' + headText.sub + '</p></div>' +
       '<div class="head-actions">' +
         (isActTab(tab)
           ? '<button class="btn small" data-action="ops-export" data-type="' + actType + '">정산 엑셀(CSV) 내보내기</button>' +
@@ -157,7 +173,7 @@ function renderOps(params) {
       '</div>' +
     '</section>' +
 
-    '<div class="tabs">' + tabsHtml + '</div>' +
+    (tab === ACC_TAB ? '' : '<div class="tabs">' + tabsHtml + '</div>') +
 
     (isActTab(tab) ? opsViewNavHtml(view, month) : '') +
 
@@ -174,6 +190,14 @@ function renderOps(params) {
     (tab === '제휴카드·중고폰' ? usedPhoneSummaryHtml() : '') +
 
     (isActTab(tab) && view === '연간' ? opsAnnualTableHtml(actType, String(month).slice(0, 4)) : listSection);
+}
+
+/* 악세사리 메뉴 — 개통고객과 분리된 전용 화면 (같은 화면 코드를 악세사리 탭으로 열기만 합니다) */
+function renderAccessories(params) {
+  const p = {};
+  Object.keys(params || {}).forEach(function (k) { p[k] = params[k]; });
+  p.tab = ACC_TAB;
+  return renderOps(p);
 }
 
 /* ----------------------------- 정산 요약 카드 ----------------------------- */

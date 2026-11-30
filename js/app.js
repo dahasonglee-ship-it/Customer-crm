@@ -7,14 +7,22 @@ const PAGE_META = {
   dashboard: ['대시보드', '오늘 매장 현황을 확인하세요'],
   customers: ['고객관리', '이름만 입력하면 성향과 진행 업무가 바로 보입니다'],
   calendar: ['달력', '월간 일정과 방문 예약을 확인하세요'],
-  ops: ['개통·변경·악세사리', '등록과 상태 변경을 한 곳에서'],
+  ops: ['개통고객', '무선·유선 개통 정산과 변경·대납·제휴·중고폰 업무를 한 곳에서'],
+  accessories: ['악세사리', '악세사리 주문과 전달 상태를 관리하세요'],
   consult: ['상담·예약', '상담 이력과 방문 예약을 관리하세요'],
   policies: ['정책·단가', '요금제 구간별 단가표와 정책 조건을 관리하세요'],
   data: ['백업·설정', '자료 백업과 매장 설정']
 };
 
 function navigate(route, params) {
-  const qs = new URLSearchParams(params || {}).toString();
+  const p = {};
+  Object.keys(params || {}).forEach(function (k) { p[k] = params[k]; });
+  // 악세사리는 개통고객과 별도 메뉴(화면)입니다. 예전처럼 tab=악세사리로 오면 악세사리 화면으로 보냅니다.
+  if (route === 'ops' && p.tab === '악세사리') {
+    route = 'accessories';
+    delete p.tab;
+  }
+  const qs = new URLSearchParams(p).toString();
   const hash = '#/' + route + (qs ? '?' + qs : '');
   if (location.hash === hash) {
     renderRoute();
@@ -31,6 +39,13 @@ function parseHash() {
   const qs = qIndex === -1 ? '' : raw.slice(qIndex + 1);
   const params = {};
   new URLSearchParams(qs).forEach(function (v, k) { params[k] = v; });
+  // 예전 링크(#/ops?tab=악세사리)도 악세사리 화면으로 보냅니다.
+  if (path === 'ops' && params.tab === '악세사리' && VIEWS.accessories) {
+    delete params.tab;
+    const rest = new URLSearchParams(params).toString();
+    try { history.replaceState(null, '', '#/accessories' + (rest ? '?' + rest : '')); } catch (e) {}
+    return { route: 'accessories', params: params };
+  }
   return { route: VIEWS[path] ? path : 'dashboard', params: params };
 }
 
@@ -86,8 +101,17 @@ function updateChrome(route) {
 
   const opsBadge = document.getElementById('nav-ops-count');
   if (opsBadge) {
-    opsBadge.hidden = pending === 0;
-    opsBadge.textContent = pending;
+    const c = opsCounts();
+    const accPending = c.accOrdered + c.accArrived;
+    const opsPending = pending - accPending;
+    opsBadge.hidden = opsPending <= 0;
+    opsBadge.textContent = opsPending;
+  }
+  const accBadge = document.getElementById('nav-acc-count');
+  if (accBadge) {
+    const accWait = DB.accessories.filter(function (x) { return x.status !== '전달완료'; }).length;
+    accBadge.hidden = accWait === 0;
+    accBadge.textContent = accWait;
   }
   const custBadge = document.getElementById('nav-customer-count');
   if (custBadge) custBadge.hidden = true;

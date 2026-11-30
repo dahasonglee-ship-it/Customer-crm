@@ -938,3 +938,56 @@ check('요금제 유지/변경에서 변경을 고르면 변경 예정 요금제
   var cal = renderCalendar({ month: monthKey(day), date: day });
   ok(cal.indexOf('변경 예정 초이스90') !== -1, '달력 표시');
 });
+
+/* ---- 9. 메뉴 분리: 개통고객 / 악세사리 ---- */
+check('개통고객 화면: 제목이 개통고객이고, 탭에 악세사리가 없으며 변경·대납·제휴·중고폰 탭은 남는다', function () {
+  DB = seedData();
+  App.route = 'ops';
+  App.opsTab = '무선 개통'; App.opsStatus = '전체'; App.opsKind = '전체'; App.opsQuery = '';
+  var html = renderOps({ tab: '무선 개통' });
+  ok(html.indexOf('<h2>개통고객</h2>') !== -1, '개통고객 제목');
+  eq(html.indexOf('<h2>개통·변경·악세사리</h2>'), -1, '옛 제목 없음');
+  eq(html.indexOf('개통변경'), -1, '개통변경 표현 없음');
+  ok(html.indexOf('data-tab="변경·해지·대납"') !== -1, '변경·대납 탭');
+  ok(html.indexOf('data-tab="제휴카드·중고폰"') !== -1, '제휴·중고폰 탭');
+  eq(html.indexOf('data-tab="악세사리"'), -1, '개통고객 화면에 악세사리 탭 없음');
+});
+
+check('악세사리 화면: 탭바 없이 악세사리 목록과 주문 버튼이 바로 나온다', function () {
+  DB = seedData();
+  App.route = 'accessories';
+  var html = renderAccessories({});
+  ok(html.indexOf('<h2>악세사리</h2>') !== -1, '악세사리 제목');
+  ok(html.indexOf('data-action="ops-add" data-kind="accessory"') !== -1, '악세사리 주문 버튼');
+  ok(html.indexOf('data-action="ops-filter"') !== -1, '상태 필터');
+  eq(html.indexOf('data-action="ops-tab"'), -1, '탭바 없음');
+  eq(html.indexOf('합산 총 마진'), -1, '개통 정산 요약 없음');
+  App.route = 'dashboard';
+});
+
+check('악세사리 화면은 tab=악세사리로 들어와도 같게 열리고, 상태 필터가 적용된다', function () {
+  DB = seedData();
+  App.route = 'dashboard';
+  App.opsQuery = '';
+  DB.accessories = [
+    { id: 'ac1', customerId: DB.customers[0].id, item: '케이스', orderDate: todayISO(), price: 20000, status: '주문접수' },
+    { id: 'ac2', customerId: DB.customers[0].id, item: '충전기', orderDate: todayISO(), price: 30000, status: '전달완료' }
+  ];
+  var html = renderOps({ tab: '악세사리', status: '주문접수' });
+  ok(html.indexOf('<h2>악세사리</h2>') !== -1, '악세사리 화면');
+  eq(html.indexOf('data-action="ops-tab"'), -1, '탭바 없음');
+  ok(html.indexOf('케이스') !== -1, '주문접수 건 표시');
+  eq(html.indexOf('충전기'), -1, '전달완료 건은 숨김');
+  App.opsStatus = '전체';
+});
+
+check('악세사리를 보다가 개통고객 메뉴로 들어오면 무선 개통 화면이 열린다', function () {
+  DB = seedData();
+  App.route = 'ops';
+  App.opsTab = '악세사리';
+  App.opsStatus = '전체';
+  var html = renderOps({});
+  ok(html.indexOf('<h2>개통고객</h2>') !== -1, '개통고객 화면');
+  ok(html.indexOf('data-tab="무선 개통"') !== -1, '무선 개통 탭');
+  eq(html.indexOf('<h2>악세사리</h2>'), -1, '악세사리 화면 아님');
+});

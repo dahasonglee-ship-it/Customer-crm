@@ -351,7 +351,7 @@ function openCustomerForm(id, prefillName) {
           field('개통일', 'deviceDate', c ? c.deviceDate : '', { type: 'date' }) +
         '</div>' +
         field('주소 (선택)', 'address', c ? c.address : '', { placeholder: '예) 서울 마포구' }) +
-        '<p class="muted-text" style="margin-top:10px">💡 개통 이력은 ‘개통·변경·악세사리’ 메뉴에 등록하면 자동으로 최신 단말기가 표시됩니다.</p>' +
+        '<p class="muted-text" style="margin-top:10px">💡 개통 이력은 ‘개통고객’ 메뉴에 등록하면 자동으로 최신 단말기가 표시됩니다.</p>' +
       '</div>' +
       '<div class="modal-foot">' +
         '<button type="button" class="btn ghost" data-close>취소</button>' +

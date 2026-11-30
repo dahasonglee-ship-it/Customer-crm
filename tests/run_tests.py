@@ -6,6 +6,7 @@
 """
 import json
 import pathlib
+import re
 import sys
 
 try:
@@ -46,6 +47,50 @@ var URL = { createObjectURL: function () { return ''; }, revokeObjectURL: functi
 """
 
 
+def html_checks(root: pathlib.Path) -> list:
+    """index.html 의 메뉴바 구조 — 개통고객 / 악세사리 분리 확인."""
+    results = []
+    html = (root / "index.html").read_text(encoding="utf-8")
+
+    def check(label, cond, detail=""):
+        results.append({"label": label, "ok": bool(cond), "error": "" if cond else detail})
+
+    def nav_items(block):
+        items = []
+        for m in re.finditer(r"<a\b[^>]*data-nav=\"([^\"]+)\"[^>]*>(.*?)</a>", block, re.S):
+            body = re.sub(r"<span class=\"nav-badge\"[^>]*>.*?</span>", " ", m.group(2), flags=re.S)
+            text = re.sub(r"<[^>]+>", " ", body)
+            text = re.sub(r"\s+", " ", text).strip()
+            items.append((m.group(1), text))
+        return items
+
+    aside = re.search(r"<aside\b.*?</aside>", html, re.S)
+    aside_block = aside.group(0) if aside else ""
+    side = nav_items(aside_block)
+    side_labels = [t for _, t in side]
+    check("사이드바 메뉴에 개통고객·악세사리가 각각 있다",
+          "개통고객" in side_labels and "악세사리" in side_labels,
+          "사이드바 메뉴: " + str(side_labels))
+    check("사이드바에서 개통고객은 #/ops, 악세사리는 #/accessories 로 간다",
+          ("ops", "개통고객") in side and ("accessories", "악세사리") in side,
+          "사이드바 메뉴: " + str(side))
+    check("사이드바에 옛 메뉴 이름(개통·변경·악세사리)이 남아 있지 않다",
+          "개통·변경·악세사리" not in aside_block and "개통변경" not in aside_block,
+          "옛 메뉴 이름이 남아 있습니다")
+
+    bottom = re.search(r"<nav class=\"bottom-nav\".*?</nav>", html, re.S)
+    bottom_block = bottom.group(0) if bottom else ""
+    bot = nav_items(bottom_block)
+    bot_labels = [t for _, t in bot]
+    check("모바일 하단 메뉴에도 개통고객·악세사리가 각각 있다",
+          "개통고객" in bot_labels and "악세사리" in bot_labels,
+          "하단 메뉴: " + str(bot_labels))
+    check("모바일 하단 메뉴에서 개통고객은 #/ops, 악세사리는 #/accessories 로 간다",
+          ("ops", "개통고객") in bot and ("accessories", "악세사리") in bot,
+          "하단 메뉴: " + str(bot))
+    return results
+
+
 def main() -> int:
     parts = [PRELUDE]
     for rel in FILES:
@@ -64,6 +109,7 @@ def main() -> int:
         return 2
 
     results = json.loads(raw)
+    results.extend(html_checks(ROOT))
     failed = [r for r in results if not r.get("ok")]
     for r in results:
         if r.get("ok"):

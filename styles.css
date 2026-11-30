@@ -1604,8 +1604,8 @@ body:not(.shared-mode) .shared-only { display: none; }
     bottom: 0;
     z-index: 45;
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    grid-template-columns: repeat(7, 1fr);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
     background: rgba(255, 255, 255, .94);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
@@ -1616,11 +1616,13 @@ body:not(.shared-mode) .shared-only { display: none; }
     flex-direction: column;
     align-items: center;
     gap: 2px;
-    padding: 6px 2px;
+    padding: 6px 1px;
     border-radius: 10px;
     color: var(--muted-2);
-    font-size: 10.5px;
+    font-size: 10px;
     font-weight: 600;
+    letter-spacing: -.02em;
+    white-space: nowrap;
   }
   .bottom-nav a svg { width: 21px; height: 21px; }
   .bottom-nav a.active { color: var(--brand); background: var(--brand-soft); }
