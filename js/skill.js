@@ -610,7 +610,10 @@ ACTIONS['skill-adjust'] = function () {
 LIVES['skill-life'] = function (el) {
   const panel = el.closest('[data-month]');
   const key = panel ? panel.dataset.month : monthKey(todayISO());
-  skillSetExtraLife(key, el.value);
+  const next = Math.max(0, Math.round(Number(el.value) || 0));
+  // 이미 반영된 값이면 다시 그리지 않습니다. (blur 때 change 가 한 번 더 들어와 방금 누른 버튼을 지우는 일 방지)
+  if (skillExtraLifeOf(key) === next) return;
+  skillSetExtraLife(key, next);
   skillApplyLive(key);
 };
 
@@ -701,7 +704,7 @@ function openSkillCriteria(month, mode, draft) {
     '<div class="modal-head"><div style="flex:1"><h3>실력지표 기준 (' + esc(monthLabel(key)) + ')</h3>' +
       '<p>MRA/MWA-00-02 · ' + esc(sub) + '</p></div>' +
       '<button type="button" class="modal-close" data-close aria-label="닫기">✕</button></div>' +
-    '<form data-form="skill-criteria-save" data-month="' + esc(key) + '" data-copied-from="' + esc(copiedFrom) + '">' +
+    '<form data-form="skill-criteria-save" novalidate data-month="' + esc(key) + '" data-copied-from="' + esc(copiedFrom) + '">' +
       '<div class="modal-body">' +
         notice +
         '<div class="skill-config-body">' +
