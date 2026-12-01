@@ -461,19 +461,62 @@ function actTotals(list) {
 }
 
 /* ---------------------- 단말기 이름 · 점수 · 요금제 기준일 ---------------------- */
+/* 끝에 붙은 괄호를 (펫네임, 모델명) 으로 나눕니다.
+   모델명 안에 괄호가 또 들어가는 단가표 표기(SM-S942(7,8)NK(NEW))도
+   마지막 괄호의 짝을 찾아 모델명으로 봅니다. */
+function isOpenParen(ch) { return ch === '(' || ch === '（'; }
+function isCloseParen(ch) { return ch === ')' || ch === '）'; }
+function splitTrailingParen(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return null;
+  if (!isCloseParen(s.charAt(s.length - 1))) return null;
+  let depth = 0;
+  for (let i = s.length - 1; i >= 0; i -= 1) {
+    const ch = s.charAt(i);
+    if (isCloseParen(ch)) depth += 1;
+    else if (isOpenParen(ch)) {
+      depth -= 1;
+      if (depth === 0) {
+        const petname = s.slice(0, i).trim();
+        const model = s.slice(i + 1, s.length - 1).trim();
+        if (!model) return null;
+        return { petname: petname, model: model };
+      }
+    }
+  }
+  return null;
+}
+/* 모델명만 적은 표기인지 (대문자 코드 · 한글·공백 없음).
+   SM-S942N · AIPA · SM-S942(7,8)NK(NEW) · AIP18P,PM 처럼 괄호·쉼표가 들어간 코드도 포함합니다. */
+function looksLikeModelCode(v) {
+  const t = String(v == null ? '' : v).trim();
+  if (!t || t.length < 3) return false;
+  if (!/[A-Z]/.test(t)) return false;
+  if (!/^[A-Z0-9]/.test(t)) return false;
+  return /^[A-Z0-9\-_.,()（）]+$/.test(t);
+}
+/* 직접 입력한 소문자 모델명(sm-s931n)도 모델명으로 읽습니다. */
+function looksLikeTypedModelCode(v) {
+  const t = String(v == null ? '' : v).trim();
+  if (!t || t.length < 3) return false;
+  if (!/^[A-Za-z][A-Za-z0-9\-_.,()（）]*$/.test(t)) return false;
+  return /[\d-]/.test(t) && /[A-Za-z]/.test(t);
+}
 /* '펫네임 (모델명)' → { petname, model, label } */
 function parseDeviceLabel(value) {
   const raw = String(value == null ? '' : value).trim();
   if (!raw) return { petname: '', model: '', label: '' };
-  const m = raw.match(/^(.*?)\s*[\(（]\s*([^\(\)（）]+?)\s*[\)）]\s*$/);
-  if (m) {
-    const petname = String(m[1] || '').trim();
-    const model = String(m[2] || '').trim();
-    return { petname: petname, model: model, label: deviceLabel(petname, model) };
+  const pair = splitTrailingParen(raw);
+  // 괄호 앞쪽도 모델 코드면 이름이 아니라 모델명 안의 괄호입니다 (SM-S942(7,8)NK(NEW)).
+  if (pair && !looksLikeModelCode(pair.petname) && !looksLikeTypedModelCode(pair.petname)) {
+    return { petname: pair.petname, model: pair.model, label: deviceLabel(pair.petname, pair.model) };
   }
-  // 괄호 없이 모델명만 적은 경우 (SM-S931N, AIP-AIR, AT-M130K …)
-  if (/^[A-Za-z][A-Za-z0-9\-]{2,}$/.test(raw) && /\d/.test(raw)) {
+  // 괄호 없이 모델명만 적은 경우 (SM-S931N, AIP-AIR, AIP18P,PM, sm-s931n …)
+  if (looksLikeModelCode(raw) || looksLikeTypedModelCode(raw)) {
     return { petname: '', model: raw, label: raw };
+  }
+  if (pair) {
+    return { petname: pair.petname, model: pair.model, label: deviceLabel(pair.petname, pair.model) };
   }
   return { petname: raw, model: '', label: raw };
 }
@@ -668,29 +711,85 @@ function unitRowsOf(month, code, segment) {
     return r.month === month && r.code === code && r.segment === segment;
   });
 }
+/*
+ * 모델명 맞추기 — 단가표는 그룹 표기(SM-S942(7,8)NK(NEW), AIP18P,PM,
+ * SM-S931(6,8)NK · SM-F971NK)를 쓰고, 매장 기기 목록은 단일 코드(SM-S942N,
+ * AIP18P, SM-S931N · SM-F971N)를 쓰므로 글자 그대로만 비교하면 같은 기기를
+ * 못 찾습니다. 그래서 ① 같은 글자 ② 같은 펫네임 ③ 기본 코드 + 변형문자
+ * 순서로 점수를 매겨 가장 잘 맞는 행을 고릅니다.
+ */
+function modelKey(v) {
+  return String(v == null ? '' : v).toUpperCase()
+    .replace(/[\s\u00a0]/g, '')
+    .replace(/（/g, '(').replace(/）/g, ')');
+}
+/* 그룹 표기(SM-S942(7,8)NK(NEW)) → 기본 코드(SM-S942) + 변형문자(NK) */
+function modelParts(v) {
+  const key = modelKey(v);
+  if (!key) return { key: '', base: '', suffix: '', group: false };
+  const group = /[(),]/.test(key);
+  const flat = key.replace(/\([^)]*\)/g, '').replace(/[(),]/g, '');
+  const last = flat.search(/\d(?=[^\d]*$)/); // 마지막 숫자 위치
+  if (last === -1) return { key: key, base: flat, suffix: '', group: group };
+  return { key: key, base: flat.slice(0, last + 1), suffix: flat.slice(last + 1), group: group };
+}
+/* 변형문자 비교 — N/K 는 통신사·자급제 표기 차이일 뿐이라 같은 것으로 봅니다. */
+function modelSuffixCompat(a, b, aGroup, bGroup) {
+  const x = String(a || '').replace(/[NK]/g, '');
+  const y = String(b || '').replace(/[NK]/g, '');
+  if (!x && !y) return true;
+  if (x && y) return x === y || x.indexOf(y) === 0 || y.indexOf(x) === 0;
+  // 한쪽만 변형문자가 없으면: 그룹 표기(여러 기기를 묶은 행)일 때만 같은 기기로 봅니다.
+  return (x ? bGroup : aGroup) === true;
+}
+/* 기기(모델명·펫네임) ↔ 단가표 행의 일치 점수 (0 이면 다른 기기) */
+function modelMatchScore(deviceModel, devicePetname, row) {
+  const dm = modelKey(deviceModel);
+  const dp = modelKey(devicePetname);
+  const rm = modelKey(row && row.model);
+  const rp = modelKey(row && row.petname);
+  if (dm && rm && dm === rm) return 100;
+  if (dp && rp && dp === rp) return 95;
+  if (dp && rp) {
+    const df = dp.replace(/\([^)]*\)/g, '');
+    const rf = rp.replace(/\([^)]*\)/g, '');
+    if (df && rf && df === rf) return 90;
+  }
+  if (!dm || !rm) return 0;
+  const d = modelParts(dm);
+  const r = modelParts(rm);
+  if (d.base && r.base) {
+    if (d.base === r.base && modelSuffixCompat(d.suffix, r.suffix, d.group, r.group)) {
+      return (d.group || r.group) ? 85 : 75;
+    }
+    // 숫자가 없는 코드끼리 (AIPA ↔ 아이폰 에어 AIP-AIR)
+    if (!/\d/.test(d.base) && !/\d/.test(r.base)) {
+      const db = d.base.replace(/[-_]/g, '');
+      const rb = r.base.replace(/[-_]/g, '');
+      if (db.length >= 4 && rb.length >= 4) {
+        const short = db.length <= rb.length ? db : rb;
+        const long = short === db ? rb : db;
+        if (long.indexOf(short) === 0 && long.length - short.length <= 4) return 70;
+      }
+    }
+  }
+  // 코드가 이름 안에 들어 있는 경우 (SM-S931N ↔ SM-S931NK 표기 차이)
+  if (dm.length >= 5 && rm.length >= 5 && (rm.indexOf(dm) !== -1 || dm.indexOf(rm) !== -1)) return 65;
+  return 0;
+}
 function unitRowFor(month, code, segment, model) {
   // '펫네임 (모델명)' 으로 들어와도 모델명·펫네임 어느 쪽으로든 찾습니다.
-  const parsed = parseDeviceLabel(model);
-  const cands = [parsed.model, parsed.petname]
-    .map(function (v) { return String(v || '').trim().toUpperCase(); })
-    .filter(Boolean);
-  if (!cands.length) return null;
-  const rows = unitRowsOf(month, code, segment);
-  let hit = rows.find(function (r) {
-    return cands.indexOf(String(r.model || '').trim().toUpperCase()) !== -1;
+  const raw = String(model == null ? '' : model).trim();
+  const parsed = parseDeviceLabel(raw);
+  const deviceModel = parsed.model || raw;
+  const devicePetname = parsed.petname || '';
+  let hit = null;
+  let best = 0;
+  unitRowsOf(month, code, segment).forEach(function (r) {
+    const score = modelMatchScore(deviceModel, devicePetname, r);
+    if (score > best) { best = score; hit = r; }
   });
-  if (hit) return hit;
-  hit = rows.find(function (r) {
-    const pet = String(r.petname || '').trim().toUpperCase();
-    return pet && cands.indexOf(pet) !== -1;
-  });
-  if (hit) return hit;
-  // 모델명 코드가 이름 안에 들어 있는 경우 (예: 단말기 칸에 '갤럭시 S25 (SM-S931N)')
-  const codeCands = cands.filter(function (c) { return c.length >= 5 && c.indexOf(' ') === -1; });
-  return rows.find(function (r) {
-    const m = String(r.model || '').trim().toUpperCase();
-    return m && codeCands.some(function (c) { return c.indexOf(m) !== -1 || m.indexOf(c) !== -1; });
-  }) || null;
+  return hit;
 }
 function unitValue(row, joinType) {
   if (!row) return 0;

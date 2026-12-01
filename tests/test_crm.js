@@ -1134,3 +1134,118 @@ check('12월 MRA-01 정책 카드는 12월 1일 시작이다', function () {
   ok(String(p.guide || '').indexOf('181일') !== -1, '지급기준 181일');
   ok(policyActive(p), '사용 중');
 });
+
+/* ==========================================================================
+   10. v10 — 기기·단가 선택 시 리베이트 계산 (12월 단가표 모델명 맞추기)
+   ========================================================================== */
+/* 개통 창의 단말기 빠른 선택 목록에서 고른 이름 그대로 계산 흐름을 태웁니다. */
+function actFlow(label, segment, joinType) {
+  var parsed = parseDeviceLabel(label);
+  var rec = {
+    device: label, model: parsed.model, petname: parsed.petname,
+    segment: segment, joinType: joinType, supportType: '공시지원금',
+    rebates: [], codes: []
+  };
+  var list = autoPolicyCandidates(rec.segment, rec.joinType, rec.model, rec.supportType);
+  list.slice(0, POLICY_SLOTS).forEach(function (r, i) {
+    rec.codes[i] = r.policy.code;
+    rec.rebates[i] = r.amount;
+  });
+  rec.settle = calcSettlement(rec);
+  return { list: list, rec: rec };
+}
+
+check('모델명 안에 괄호가 또 들어간 표기도 모델명·펫네임으로 나뉜다', function () {
+  var p = parseDeviceLabel('갤럭시 S26(Plus,Ultra)(NEW) (SM-S942(7,8)NK(NEW))');
+  eq(p.petname, '갤럭시 S26(Plus,Ultra)(NEW)', '펫네임');
+  eq(p.model, 'SM-S942(7,8)NK(NEW)', '모델명');
+  var only = parseDeviceLabel('SM-S942(7,8)NK(NEW)');
+  eq(only.model, 'SM-S942(7,8)NK(NEW)', '괄호만 있는 모델명');
+  eq(only.petname, '');
+  eq(parseDeviceLabel('AIPA').model, 'AIPA', '숫자 없는 모델명');
+  eq(parseDeviceLabel('AIP18P,PM').model, 'AIP18P,PM', '쉼표 모델명');
+  eq(parseDeviceLabel('갤럭시 S26 (SM-S942N)').model, 'SM-S942N', '보통 표기');
+  eq(parseDeviceLabel('기가 인터넷 + TV').model, '', '유선 상품은 모델명 없음');
+});
+
+check('12월 단가표는 매장 기기 목록의 모델명(SM-S942N 등)도 그룹 표기 행에서 찾는다', function () {
+  DB = seedData();
+  App.polMonth = DEC_MONTH;
+  var want = [
+    ['SM-S942N', 'SM-S942(7,8)NK(NEW)', 40000],
+    ['SM-S931N', 'SM-S931(6,8)NK', 40000],
+    ['SM-F971N', 'SM-F971NK', 70000],
+    ['SM-S731N', 'SM-S731NK', 20000],
+    ['AIP17P', 'AIP17(P,PM)(NEW)', 40000],
+    ['AIP18P', 'AIP18P,PM', 40000],
+    ['AIP-AIR', 'AIPA', 40000]
+  ];
+  want.forEach(function (w) {
+    var row = unitRowFor(DEC_MONTH, 'MRA-01', '90K', w[0]);
+    ok(row, w[0] + ' 행을 찾아야 합니다');
+    eq(row.model, w[1], w[0] + ' → 그룹 행');
+    eq(row.p010, w[2], w[0] + ' 90K 010');
+  });
+});
+
+check('12월 그룹 행 이름으로 골라도 같은 단가가 나온다', function () {
+  DB = seedData();
+  App.polMonth = DEC_MONTH;
+  ['갤럭시 S26 (SM-S942N)', '갤럭시 S26(Plus,Ultra)(NEW) (SM-S942(7,8)NK(NEW))'].forEach(function (label) {
+    var row = unitRowFor(DEC_MONTH, 'MRA-01', '90K', label);
+    ok(row, label + ' 행');
+    eq(row.p010, 40000, label + ' 90K 010');
+  });
+});
+
+check('그룹 행이 있어도 자기 단가가 있는 기기는 자기 행을 쓴다 (아이폰 17e)', function () {
+  DB = seedData();
+  App.polMonth = DEC_MONTH;
+  var e = unitRowFor(DEC_MONTH, 'MRA-01', '90K', '아이폰 17e (AIP17E)');
+  eq(e.model, 'AIP17E', '자기 행');
+  eq(e.p010, 20000, '17e 90K 010');
+  var pro = unitRowFor(DEC_MONTH, 'MRA-01', '90K', '아이폰 17 프로 (AIP17P)');
+  eq(pro.model, 'AIP17(P,PM)(NEW)', '프로는 그룹 행');
+});
+
+check('12월에 단가가 없는 기기는 다른 기기 단가로 채우지 않는다', function () {
+  DB = seedData();
+  App.polMonth = DEC_MONTH;
+  eq(unitRowFor(DEC_MONTH, 'MRA-01', '90K', '갤럭시 A16 (SM-A166N)'), null, 'A16 은 12월 표에 없음');
+  eq(unitRowFor(DEC_MONTH, 'MRA-01', '90K', '갤럭시 워치8 (SM-L705N)'), null, '워치는 12월 표에 없음');
+  var edge = unitRowFor(DEC_MONTH, 'MRA-01', '90K', '갤럭시 S25 엣지 (SM-S937N)');
+  eq(edge.model, 'SM-S937NK', 'S25 엣지는 자기 행');
+});
+
+check('고객·기기 선택 후 요금제 구간을 고르면 12월 리베·세금·세후마진이 계산된다', function () {
+  DB = seedData();
+  App.polMonth = DEC_MONTH;
+  var out = actFlow('갤럭시 S26 (SM-S942N)', '90K', '010');
+  eq(out.rec.codes.join(','), 'MRA-01', '12월은 MRA-01 하나');
+  eq(out.rec.settle.rebateSum, 40000, '리베 합계');
+  eq(out.rec.settle.tax, Math.round(40000 * 0.133), '세금 (13.3%)');
+  eq(out.rec.settle.margin, 40000 - Math.round(40000 * 0.133), '세후 마진');
+  ok(out.rec.settle.margin > 0, '마진이 0 보다 커야 합니다');
+});
+
+check('기기·구간을 바꾸면 리베 합계가 그 구간 단가로 다시 계산된다', function () {
+  DB = seedData();
+  App.polMonth = DEC_MONTH;
+  var hi = actFlow('갤럭시 S26 (SM-S942N)', '110K', '010');
+  eq(hi.rec.settle.rebateSum, 70000, '110K 010');
+  var mid = actFlow('갤럭시 S26 (SM-S942N)', '90K', '010');
+  eq(mid.rec.settle.rebateSum, 40000, '90K 010');
+  var mnp = actFlow('갤럭시 Z Fold8 (SM-F971N)', '90K', 'MNP');
+  eq(mnp.rec.settle.rebateSum, 40000, 'Z Fold8 90K MNP');
+  var chg = actFlow('갤럭시 Z Fold8 (SM-F971N)', '110K', 'MNP');
+  eq(chg.rec.settle.rebateSum, 70000, 'Z Fold8 110K MNP (100,000 − 30,000)');
+});
+
+check('11월 단가표는 모델명 맞추기를 넣어도 그대로다', function () {
+  DB = seedData();
+  App.polMonth = '2026-11';
+  var out = actFlow('갤럭시 S26 (SM-S942N)', '90K', '010');
+  eq(out.rec.codes.join(','), 'MRA-03,MRA-01', '11월 기본 정책');
+  eq(out.rec.settle.rebateSum, 300000, 'MRA-03 240,000 + MRA-01 60,000');
+  eq(unitRowFor('2026-11', 'MRA-01', '90K', 'SM-S942N').model, 'SM-S942N', '11월은 같은 이름의 행');
+});

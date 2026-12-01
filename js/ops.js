@@ -1098,7 +1098,8 @@ function actAutoPolicies(form, force) {
   });
   if (!list.length) {
     form.dataset.policyAuto = 'filled';
-    setNote('조건에 맞는 기본 정책(MRA-03 · MRA-01 · MRA-00-01) 단가가 없습니다. 단가표를 확인하거나 [정책·단가]에서 입력해 주세요.');
+    setNote(monthLabel(App.polMonth || polMonth({})) + ' 단가표에 ' + esc(v.model || v.device || '') +
+      ' · ' + segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 의 기본 정책(MRA-03 · MRA-01 · MRA-00-01) 단가가 없습니다. 단가표를 확인하거나 [정책·단가]에서 입력해 주세요.');
     return [];
   }
   list.slice(0, POLICY_SLOTS).forEach(function (r) {
@@ -1109,7 +1110,7 @@ function actAutoPolicies(form, force) {
     if (reb) { reb.value = String(amountNum(r.amount)); reb.dataset.auto = '1'; }
   });
   form.dataset.policyAuto = 'filled';
-  setNote('기본 적용 · ' + list.map(function (r) {
+  setNote('기본 적용 · ' + monthLabel(App.polMonth || polMonth({})) + ' · ' + list.map(function (r) {
     return esc(r.policy.code) + ' ' + Number(r.amount).toLocaleString('ko-KR') + '원';
   }).join(' + ') + ' <span class="muted">(' + segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' · ' + esc(v.supportType) + ')</span> — 필요 없는 정책은 빼거나 금액을 고치세요.');
   return list;
@@ -1307,8 +1308,8 @@ function actRecoHtml(v) {
   const month = App.polMonth || polMonth({});
   const list = recommendPolicies(month, v.segment, v.joinType, v.model);
   if (!list.length) {
-    return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">' + esc(v.model) + ' · ' +
-      segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 조건에 맞는 정책 단가가 없습니다. [정책·단가]에서 단가표를 확인해 주세요.</p>';
+    return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">' + monthLabel(month) + ' 단가표에 ' + esc(v.model) + ' · ' +
+      segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 조건의 정책 단가가 없습니다. [정책·단가]에서 단가표를 확인해 주세요.</p>';
   }
   return '<p class="section-label">조건에 맞는 정책 단가 <span class="badge info">' + list.length + '</span></p>' +
     list.map(function (r) {
