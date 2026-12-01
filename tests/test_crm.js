@@ -83,7 +83,7 @@ check('단말기 목록(단가표)에 펫네임 (모델명) 형식으로 나온�
 
 check("'펫네임 (모델명)' 라벨로 단가표·정책을 찾는다", function () {
   DB = seedData();
-  var month = monthKey(todayISO());
+  var month = POLICY_UNIT_SEED_MONTH;
   var row = unitRowFor(month, 'MRA-03', '90K', '갤럭시 S25 (SM-S931N)');
   ok(row, '단가 행을 찾아야 합니다');
   eq(row.model, 'SM-S931N');
@@ -497,6 +497,7 @@ check('지원금 유형과 정책 지원금유형이 이어진다', function () 
 });
 check('조건이 차면 MRA-03 이 그 구간·가입유형 단가로 먼저 들어간다', function () {
   DB = seedData();
+  App.polMonth = POLICY_UNIT_SEED_MONTH;
   var list = autoPolicyCandidates('90K', '기변', '갤럭시 S26 (SM-S942N)', '공시지원금');
   eq(list.map(function (r) { return r.policy.code; }).join(','), 'MRA-03,MRA-01');
   eq(list[0].amount, 220000, 'MRA-03 90K 기변');
@@ -507,6 +508,7 @@ check('조건이 차면 MRA-03 이 그 구간·가입유형 단가로 먼저 들
 });
 check('구간마다 MRA-03 단가가 다르게 잡힌다 (120K·110K·90K·69K·61K·55K·37K)', function () {
   DB = seedData();
+  App.polMonth = POLICY_UNIT_SEED_MONTH;
   var want = [270000, 270000, 230000, 190000, 110000, 110000, 110000]; // SM-S942N MNP
   SEGMENT_KEYS.forEach(function (seg, i) {
     var list = autoPolicyCandidates(seg, 'MNP', 'SM-S942N', '공시지원금');
@@ -516,6 +518,7 @@ check('구간마다 MRA-03 단가가 다르게 잡힌다 (120K·110K·90K·69K·
 });
 check('MRA-03 단가가 없는 모델은 MRA-01/00-01 로 채운다 (아이폰 17 프로)', function () {
   DB = seedData();
+  App.polMonth = POLICY_UNIT_SEED_MONTH;
   var list = autoPolicyCandidates('90K', '기변', '아이폰 17 프로 (AIP17P)', '선택약정');
   ok(list.length > 0, '정책이 있어야 합니다');
   eq(list[0].policy.code, 'MRA-01');
@@ -524,6 +527,7 @@ check('MRA-03 단가가 없는 모델은 MRA-01/00-01 로 채운다 (아이폰 1
 });
 check('단가가 미운영인 모델은 자동 적용 후보에서 빠진다 (아이폰 17)', function () {
   DB = seedData();
+  App.polMonth = POLICY_UNIT_SEED_MONTH;
   var list = autoPolicyCandidates('90K', '기변', '아이폰 17 (AIP17)', '공시지원금');
   eq(list.length, 0, '미운영은 넣지 않음');
 });
@@ -624,7 +628,7 @@ check('개통 건을 지우면 달력의 변경 가능일도 사라진다', func
 /* ---- 7. 아이폰 단가 시드 ---- */
 check('아이폰 16e · 17 프로 단가가 telnara 실제 값으로 들어간다', function () {
   DB = seedData();
-  var m = monthKey(todayISO());
+  var m = POLICY_UNIT_SEED_MONTH;
   var r16 = unitRowFor(m, 'MRA-03', '90K', '아이폰 16e (AIP16E)');
   ok(r16, '아이폰 16e MRA-03');
   eq(r16.p010, 135000);
@@ -639,7 +643,7 @@ check('아이폰 16e · 17 프로 단가가 telnara 실제 값으로 들어간�
 });
 check('단가 없는 아이폰 모델은 미운영 행으로 비워 둔다', function () {
   DB = seedData();
-  var m = monthKey(todayISO());
+  var m = POLICY_UNIT_SEED_MONTH;
   var row = unitRowFor(m, 'MRA-03', '90K', '아이폰 17 (AIP17)');
   ok(row, '미운영 행이 있어야 합니다');
   ok(row.disabled === true, '미운영');
@@ -990,4 +994,143 @@ check('악세사리를 보다가 개통고객 메뉴로 들어오면 무선 개�
   ok(html.indexOf('<h2>개통고객</h2>') !== -1, '개통고객 화면');
   ok(html.indexOf('data-tab="무선 개통"') !== -1, '무선 개통 탭');
   eq(html.indexOf('<h2>악세사리</h2>'), -1, '악세사리 화면 아님');
+});
+
+/* ==========================================================================
+   11. 2026-12 MRA-01 단가표 (12월 정책표 사진 · −30,000원 적용)
+   ========================================================================== */
+var DEC_MONTH = '2026-12';
+var DEC_MODELS = [
+  'AIPD', 'AIP18P,PM', 'SM-F976NK', 'SM-F971NK', 'SM-F776NK', 'SM-S942(7,8)NK(NEW)',
+  'AIP17(P,PM)(NEW)', 'AIPA', 'SM-F966NK', 'SM-F766NK', 'SM-S937NK', 'SM-S931(6,8)NK',
+  'SM-S741NK', 'AIP17E', 'SM-S731NK', 'SM-A376NK', 'SM-A366NK', 'SM-A276K', 'SM-M366K',
+  'MI-RMN14K', 'XT2601-2K', 'XT2621-4K', 'XT2529-2K', 'SM-A185NK-KP', 'SM-A185NK',
+  'SM-A175NK-KP', 'SM-A175NK', 'AT-M130K', 'MI-RM14CK', 'Z2339K'
+];
+var DEC_RED = ['SM-F966NK', 'SM-F766NK', 'SM-S937NK', 'SM-S931(6,8)NK', 'AIP17E', 'SM-S731NK',
+  'SM-A376NK', 'SM-A366NK', 'SM-A276K', 'SM-M366K', 'XT2529-2K'];
+
+check('12월 MRA-01 단가표에 사진의 30개 모델이 모두 들어간다', function () {
+  DB = seedData();
+  var rows = DB.unitPrices.filter(function (r) { return r.month === DEC_MONTH && r.code === 'MRA-01'; });
+  eq(rows.length, DEC_MODELS.length * SEGMENT_KEYS.length, '30개 모델 × 7구간');
+  var have = {};
+  rows.forEach(function (r) { have[String(r.model).toUpperCase()] = true; });
+  DEC_MODELS.forEach(function (m) { ok(have[m.toUpperCase()], '모델 누락: ' + m); });
+  SEGMENT_KEYS.forEach(function (seg) {
+    eq(unitRowsOf(DEC_MONTH, 'MRA-01', seg).length, DEC_MODELS.length, seg + ' 구간 행 수');
+  });
+  ok(DB.modelMaster.some(function (m) { return m.model === 'SM-A276K'; }), '모델 마스터에도 올린다');
+});
+
+check('12월 MRA-01 은 사진 단가에서 30,000원을 뺀 값이다 (검증값 2건 포함)', function () {
+  DB = seedData();
+  var duo = unitRowFor(DEC_MONTH, 'MRA-01', '61K', 'AIPD');
+  eq(duo.change, 20000, 'AIPD 61K 기변 (50,000 − 30,000)');
+  eq(duo.p010, 20000);
+  var jump = unitRowFor(DEC_MONTH, 'MRA-01', '61K', 'SM-A276K');
+  eq(jump.p010, 120000, 'SM-A276K 61K 010 (150,000 − 30,000)');
+  eq(jump.change, 70000, 'SM-A276K 61K 기변 (100,000 − 30,000)');
+  var fold8 = unitRowFor(DEC_MONTH, 'MRA-01', '110K', 'SM-F976NK');
+  eq(fold8.p010, 120000, 'Z Fold8 Ultra 110K 010');
+  eq(fold8.mnp, 70000, 'Z Fold8 Ultra 110K MNP');
+  var air = unitRowFor(DEC_MONTH, 'MRA-01', '90K', 'AIPA');
+  eq(air.p010, 40000, 'iPhone Air 90K 010 (70,000 − 30,000)');
+  var a37 = unitRowFor(DEC_MONTH, 'MRA-01', '37K', 'SM-A376NK');
+  eq(a37.p010, 50000, 'A37 5G 37K 010 (80,000 − 30,000)');
+  eq(a37.change, 20000, 'A37 5G 37K 기변 (50,000 − 30,000)');
+  // 모든 칸이 사진 값(천 원) − 30,000 인지: 나올 수 있는 값만 있어야 합니다.
+  var allowed = { '20000': 1, '40000': 1, '50000': 1, '70000': 1, '120000': 1 };
+  DB.unitPrices.filter(function (r) { return r.month === DEC_MONTH && r.code === 'MRA-01'; }).forEach(function (r) {
+    [r.p010, r.mnp, r.change].forEach(function (v) {
+      ok(allowed[String(v)], r.model + ' ' + r.segment + ' 값이 규칙 밖: ' + v);
+    });
+  });
+});
+
+check('사진의 4개 구간이 화면의 7개 구간으로 나뉜다', function () {
+  DB = seedData();
+  var pairs = [['120K', '110K'], ['69K', '61K'], ['55K', '37K']];
+  DEC_MODELS.forEach(function (m) {
+    pairs.forEach(function (p) {
+      var a = unitRowFor(DEC_MONTH, 'MRA-01', p[0], m);
+      var b = unitRowFor(DEC_MONTH, 'MRA-01', p[1], m);
+      ok(a && b, m + ' ' + p[0] + '/' + p[1]);
+      eq([a.p010, a.mnp, a.change].join(','), [b.p010, b.mnp, b.change].join(','), m + ' ' + p[0] + ' = ' + p[1]);
+    });
+  });
+  // 구간별로는 값이 달라야 합니다 (90K < 110K).
+  var hi = unitRowFor(DEC_MONTH, 'MRA-01', '110K', 'AIPD');
+  var mid = unitRowFor(DEC_MONTH, 'MRA-01', '90K', 'AIPD');
+  ok(hi.p010 > mid.p010, '110K 가 90K 보다 높아야 합니다');
+});
+
+check('적색 표기 모델은 비고에 1월 미운영 메모가 남는다', function () {
+  DB = seedData();
+  DEC_RED.forEach(function (m) {
+    SEGMENT_KEYS.forEach(function (seg) {
+      var row = unitRowFor(DEC_MONTH, 'MRA-01', seg, m);
+      eq(row.memo, '1월 정책 및 공시지원금 미운영 예정', m + ' ' + seg + ' 비고');
+      ok(row.disabled !== true, m + ' 미운영 체크는 아님');
+    });
+  });
+  var normal = unitRowFor(DEC_MONTH, 'MRA-01', '61K', 'AIPD');
+  eq(normal.memo, '', '적색이 아닌 모델은 비고 없음');
+  App.polMonth = DEC_MONTH; App.polCode = 'MRA-01'; App.polSegment = '61K';
+  var html = VIEWS.policies.render({ month: DEC_MONTH, code: 'MRA-01', segment: '61K' });
+  ok(html.indexOf('1월 정책 및 공시지원금 미운영 예정') !== -1, '표에 비고가 보인다');
+  ok(html.indexOf('>비고<') !== -1, '비고 열');
+});
+
+function decRow(db, seg, model) {
+  return db.unitPrices.filter(function (r) {
+    return r.month === DEC_MONTH && r.code === 'MRA-01' && r.segment === seg &&
+      String(r.model).toUpperCase() === String(model).toUpperCase();
+  })[0] || null;
+}
+function novSnapshot(db) {
+  return db.unitPrices.filter(function (r) { return r.month === '2026-11'; }).map(function (r) {
+    return [r.code, r.segment, r.model, r.p010, r.mnp, r.change, r.memo || ''].join('|');
+  }).sort().join(';');
+}
+
+check('12월 시드는 기존 2026-11 단가표를 건드리지 않는다', function () {
+  // 11월에 쓰던 브라우저 자료(12월 자료 없음)를 흉내 냅니다.
+  var legacy = seedData();
+  legacy.unitPrices = legacy.unitPrices.filter(function (r) { return r.month !== DEC_MONTH; });
+  legacy.decSeedVersion = 0;
+  var before = novSnapshot(legacy);
+  ok(before.length > 0, '2026-11 단가가 있어야 합니다');
+  var m = migrate(legacy);
+  eq(novSnapshot(m), before, '2026-11 단가 그대로');
+  eq(unitRowFor('2026-11', 'MRA-01', '90K', 'SM-S942N').p010, 60000, '11월 MRA-01 값 유지');
+  eq(unitRowsOf(DEC_MONTH, 'MRA-01', '61K').length, DEC_MODELS.length, '12월 단가가 새로 들어감');
+  eq(Number(m.decSeedVersion), 1, '한 번만 채움');
+});
+
+check('사용자가 고친 12월 단가는 시드가 덮어쓰지 않는다', function () {
+  var db = seedData();
+  var row = decRow(db, '61K', 'AIPD');
+  ok(row, '12월 AIPD 행');
+  row.p010 = 999999; row.change = 888888; row.demo = false;
+  db.decSeedVersion = 0;
+  var m = migrate(db);
+  var kept = decRow(m, '61K', 'AIPD');
+  eq(kept.p010, 999999, '사용자 수정값 유지');
+  eq(kept.change, 888888);
+  eq(m.unitPrices.filter(function (r) {
+    return r.month === DEC_MONTH && r.code === 'MRA-01' && r.segment === '61K' && r.model === 'AIPD';
+  }).length, 1, '행이 늘어나지 않음');
+});
+
+check('12월 MRA-01 정책 카드는 12월 1일 시작이다', function () {
+  DB = seedData();
+  var p = policyByCode('MRA-01');
+  ok(p, 'MRA-01 정책 카드');
+  eq(p.startDate, '2026-12-01');
+  eq(p.channel, '소매');
+  eq((p.joinTypes || []).join(','), '010,MNP,기변');
+  ok((p.supportTypes || []).indexOf('단말할인') !== -1 && (p.supportTypes || []).indexOf('요금할인') !== -1, '단말할인/요금할인');
+  ok(String(p.guide || '').indexOf('181일') !== -1, '지급기준 181일');
+  ok(policyActive(p), '사용 중');
 });

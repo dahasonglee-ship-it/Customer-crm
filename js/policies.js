@@ -27,6 +27,14 @@ function polCode(params) {
   if (!list.length) return '';
   const want = (params && params.code) || App.polCode;
   if (want && list.some(function (p) { return p.code === want; })) return want;
+  // 그 달에 단가가 있는 정책을 먼저 보여 줍니다. (12월처럼 일부 정책만 준비된 달)
+  const month = (params && params.month) || App.polMonth || monthKey(todayISO());
+  if (/^\d{4}-\d{2}$/.test(String(month || ''))) {
+    const ready = list.find(function (p) {
+      return (DB.unitPrices || []).some(function (r) { return r.month === month && r.code === p.code; });
+    });
+    if (ready) return ready.code;
+  }
   return list[0].code;
 }
 function polSegment(params) {
@@ -80,7 +88,7 @@ function renderPolicies(params) {
 
     (demoN
       ? '<div class="inline-warning" style="margin-bottom:14px">🧪 <b>기본 정책·단가가 들어 있습니다.</b> ' + demoN +
-        '개 정책(MRA-03 소매 활력 등)과 telnara-SC 2026-11 단가표를 기본으로 넣어 두었습니다. 실제 단가표로 고쳐 쓰시고, 필요 없으면 [기본 정책·단가 비우기]를 누르세요. ' +
+        '개 정책(MRA-03 소매 활력 등)과 2026-11·2026-12 단가표를 기본으로 넣어 두었습니다. 실제 단가표로 고쳐 쓰시고, 필요 없으면 [기본 정책·단가 비우기]를 누르세요. ' +
         '<button class="btn ghost small" data-action="pol-clear-demo" style="margin-left:8px">기본 정책·단가 비우기</button></div>'
       : '') +
 
@@ -195,12 +203,14 @@ function unitTableHtml() {
       '<button class="btn primary small" data-action="pol-add-row" data-count="5">+ 5행 추가</button>') + '</div>';
   }
   const body = rows.map(function (r) {
-    return '<tr' + (r.disabled ? ' class="row-done"' : '') + '>' +
+    const memo = String(r.memo || '');
+    return '<tr' + (r.disabled ? ' class="row-done"' : (memo ? ' class="row-warn"' : '')) + '>' +
       '<td data-label="모델명"><input class="in-cell" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="model" value="' + esc(r.model || '') + '" placeholder="예) SM-S942N" aria-label="모델명"></td>' +
       '<td data-label="펫네임"><input class="in-cell" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="petname" value="' + esc(r.petname || '') + '" placeholder="예) 갤럭시 S26" aria-label="펫네임"></td>' +
       '<td data-label="010"><input class="in-cell num" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="p010" value="' + esc(r.p010 === 0 || r.p010 ? r.p010 : '') + '" inputmode="numeric" aria-label="010 단가"></td>' +
       '<td data-label="MNP"><input class="in-cell num" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="mnp" value="' + esc(r.mnp === 0 || r.mnp ? r.mnp : '') + '" inputmode="numeric" aria-label="MNP 단가"></td>' +
       '<td data-label="기변"><input class="in-cell num" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="change" value="' + esc(r.change === 0 || r.change ? r.change : '') + '" inputmode="numeric" aria-label="기변 단가"></td>' +
+      '<td data-label="비고"><input class="in-cell note-cell" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="memo" value="' + esc(memo) + '" placeholder="비고" aria-label="비고"></td>' +
       '<td data-label="미운영" class="center-cell"><input type="checkbox" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="disabled"' + (r.disabled ? ' checked' : '') + ' aria-label="미운영"></td>' +
       '<td class="row-actions-cell" data-label=""><div class="row-actions">' +
         '<button class="icon-mini" data-action="pol-row-move" data-id="' + esc(r.id) + '" data-delta="-1" title="위로">↑</button>' +
@@ -212,6 +222,7 @@ function unitTableHtml() {
 
   return '<table class="table table-stack unit-table"><thead><tr>' +
     '<th style="min-width:150px">모델명</th><th style="min-width:150px">펫네임</th><th class="num">010</th><th class="num">MNP</th><th class="num">기변</th>' +
+    '<th style="min-width:170px">비고</th>' +
     '<th style="text-align:center">미운영</th><th></th></tr></thead><tbody>' + body + '</tbody></table>';
 }
 
@@ -461,7 +472,7 @@ CHANGES['pol-unit'] = function (el) {
   if (!row) return;
   const field = el.dataset.field;
   if (field === 'disabled') row.disabled = el.checked === true;
-  else if (field === 'model' || field === 'petname') row[field] = String(el.value || '').trim();
+  else if (field === 'model' || field === 'petname' || field === 'memo') row[field] = String(el.value || '').trim();
   else row[field] = amountNum(el.value);
   row.demo = false;
   row.updatedAt = new Date().toISOString();

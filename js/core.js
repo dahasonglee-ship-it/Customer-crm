@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -745,6 +745,7 @@ function blankDB() {
     unitPrices: [],
     modelMaster: [],
     unitSeedVersion: 0,
+    decSeedVersion: 0,
     settings: { taxRate: TAX_RATE_DEFAULT },
     policySeeded: false,
     alertState: {},
@@ -801,6 +802,7 @@ function migrate(raw) {
   }
   ensureModelMaster(out);
   ensurePolicyUnitSeed(out, false);
+  ensureDecemberMRA01Seed(out);
   if (!out.alertState || typeof out.alertState !== 'object' || Array.isArray(out.alertState)) out.alertState = {};
   const settings = out.alertSettings && typeof out.alertSettings === 'object' ? out.alertSettings : {};
   out.alertSettings = {
@@ -886,8 +888,8 @@ function seedData() {
       family: '김민수 고객 배우자', status: '정상',
       tags: ['신규', '요금제 상담'],
       memo: '가족 결합 할인을 알아보는 중이에요. 문자 안내를 선호하고, 연락은 저녁 7시 이후가 좋습니다.',
-      joinDate: d(-12), birth: '1995-01-21', address: '서울 서대문구',
-      deviceName: '아이폰 16', deviceDate: d(-10),
+      joinDate: d(0), birth: '1995-01-21', address: '서울 서대문구',
+      deviceName: '아이폰 16', deviceDate: d(0),
       createdAt: now, updatedAt: now, demo: true
     },
     {
@@ -930,7 +932,7 @@ function seedData() {
 
   const activations = [
     { id: 'a1', customerId: 'c1', type: '무선', device: '갤럭시 S24 울트라', plan: '5G 시그니처', number: '010-2345-6789', date: d(-25), status: '개통완료', memo: '기기변경 · 케이스 사은품 약속', demo: true },
-    { id: 'a2', customerId: 'c2', type: '무선', device: '아이폰 16', plan: '5G 슬림', number: '010-8877-1234', date: d(-10), status: '개통완료', memo: '신규 개통 · 가족결합 상담 예정', demo: true },
+    { id: 'a2', customerId: 'c2', type: '무선', device: '아이폰 16', plan: '5G 슬림', number: '010-8877-1234', date: d(0), status: '개통완료', memo: '신규 개통 · 가족결합 상담 예정', demo: true },
     { id: 'a3', customerId: 'c6', type: '유선', device: '기가 인터넷 + TV', plan: '프리미엄', number: '02-777-8888', date: d(-8), status: '개통완료', memo: '법인 명의 · 세금계산서 발행', demo: true },
     { id: 'a4', customerId: 'c4', type: '유선', device: '인터넷 베이직', plan: '베이직', number: '02-223-9876', date: d(-15), status: '개통완료', memo: '보호자 동의 후 개통', demo: true },
     { id: 'a5', customerId: 'c3', type: '무선', device: '갤럭시 Z 플립5', plan: '5G 스탠다드', number: '010-5555-4321', date: '2024-06-21', status: '개통완료', memo: '', demo: true },
@@ -1010,6 +1012,7 @@ function seedData() {
     unitPrices: [],
     modelMaster: [],
     unitSeedVersion: 0,
+    decSeedVersion: 0,
     settings: { taxRate: TAX_RATE_DEFAULT },
     policySeeded: true,
     alertState: {},
@@ -1017,6 +1020,7 @@ function seedData() {
   };
   installDemoPolicies(db);
   ensureModelMaster(db);
+  ensureDecemberMRA01Seed(db);
   return db;
 }
 
@@ -1063,6 +1067,8 @@ const MODEL_MASTER = [
  *   · 이 달 정책표에 없는 모델·구간은 추정하지 않고 비워 두었습니다.
  */
 const POLICY_UNIT_SEED_VERSION = 1;
+/* 이 시드는 2026-11 화면에서 읽은 값입니다 — 12월 자료와 섞이지 않게 달을 고정합니다. */
+const POLICY_UNIT_SEED_MONTH = '2026-11';
 const POLICY_UNIT_SEED = {
   'SM-S942N': { petname: '갤럭시 S26', policies: {
     'MRA-03': [[280000, 270000, 260000], [280000, 270000, 260000], [240000, 230000, 220000], [200000, 190000, 180000], [120000, 110000, 100000], [120000, 110000, 100000], [120000, 110000, 100000]],
@@ -1106,6 +1112,91 @@ const POLICY_UNIT_SEED = {
 /* 이 달 정책표에 단가가 없어 ‘미운영’으로 비워 두는 모델 (모델 마스터에는 올려 둡니다) */
 const UNPRICED_MODELS = ['AIP17', 'AIP17PM', 'AIP17E', 'AIP-AIR', 'AIP18P'];
 
+/* ==========================================================================
+   2026-12 MRA-01 (소매 기본 정책) — 12월 정책표 사진에서 옮긴 단가
+   · 사진 단위는 천 원입니다 (예: 150 → 150,000원).
+   · 매장 기준 ‘−30,000원’을 뺀 금액으로 저장합니다 (예: 150 → 120,000원).
+   · 사진의 4개 구간을 화면의 7개 구간으로 나눠 넣습니다.
+       110K 이상 → 120K · 110K / 90K 이상 → 90K / 61K 이상 → 69K · 61K / 37K 이상 → 55K · 37K
+   · groups 순서 = [110K 이상, 90K 이상, 61K 이상, 37K 이상], 각 값은 [010, MNP, 기변].
+   · red: 정책표에서 적색으로 표기된 모델(1월 정책·공시지원금 미운영 예정)입니다.
+   ========================================================================== */
+const DEC_2026_MRA01_MONTH = '2026-12';
+const DEC_2026_MRA01_CODE = 'MRA-01';
+const DEC_2026_MRA01_CUT = 30000;
+const DEC_2026_MRA01_NOTE = '1월 정책 및 공시지원금 미운영 예정';
+/* 사진 구간 → 화면 구간 (SEGMENT_KEYS 순서) */
+const DEC_2026_MRA01_SEG_MAP = [0, 0, 1, 2, 2, 3, 3];
+const DEC_2026_MRA01_SEED_VERSION = 1;
+const DEC_2026_MRA01_GUIDE = '12월 1일 개통부터 적용하는 소매 기본 정책입니다. · 기본지급: 회선 181일 유지, 요금제는 010 181일·그 외 121일 유지 · 기본지급 대상 외 30K 지급: 12개월 약정 개통, 직전 개통일 포함 180일 이내 기변, 37K 미만 요금제 개통';
+const DEC_2026_MRA01_ROWS = [
+  { model: 'AIPD', petname: 'iPhone Duo', red: false,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'AIP18P,PM', petname: 'iPhone 18 Pro,ProMax', red: false,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'SM-F976NK', petname: '갤럭시 Z Fold8 Ultra', red: false,
+    groups: [[150,100,100],[100,100,100],[50,50,50],[50,50,50]] },
+  { model: 'SM-F971NK', petname: '갤럭시 Z Fold8', red: false,
+    groups: [[150,100,100],[100,70,70],[50,50,50],[50,50,50]] },
+  { model: 'SM-F776NK', petname: '갤럭시 Z Flip8', red: false,
+    groups: [[150,100,100],[100,100,100],[50,50,50],[50,50,50]] },
+  { model: 'SM-S942(7,8)NK(NEW)', petname: '갤럭시 S26(Plus,Ultra)(NEW)', red: false,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'AIP17(P,PM)(NEW)', petname: 'iPhone 17(Pro,Max)(NEW)', red: false,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'AIPA', petname: 'iPhone Air', red: false,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'SM-F966NK', petname: '갤럭시 Z Fold7', red: true,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'SM-F766NK', petname: '갤럭시 Z Flip7', red: true,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'SM-S937NK', petname: '갤럭시 S25 엣지', red: true,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'SM-S931(6,8)NK', petname: '갤럭시 S25(Plus,Ultra)', red: true,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'SM-S741NK', petname: '갤럭시 S26 FE', red: false,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'AIP17E', petname: 'iPhone 17e', red: true,
+    groups: [[100,100,100],[50,50,50],[50,50,50],[50,50,50]] },
+  { model: 'SM-S731NK', petname: '갤럭시 S25 FE', red: true,
+    groups: [[100,100,100],[50,50,50],[50,50,50],[50,50,50]] },
+  { model: 'SM-A376NK', petname: '갤럭시 A37 5G', red: true,
+    groups: [[150,100,100],[150,100,100],[150,100,100],[80,80,50]] },
+  { model: 'SM-A366NK', petname: '갤럭시 A36 5G', red: true,
+    groups: [[150,100,100],[150,100,100],[150,100,100],[80,80,50]] },
+  { model: 'SM-A276K', petname: '갤럭시 Jump 5', red: true,
+    groups: [[150,100,100],[150,100,100],[150,100,100],[80,80,50]] },
+  { model: 'SM-M366K', petname: '갤럭시 Jump 4', red: true,
+    groups: [[150,100,100],[150,100,100],[150,100,100],[80,80,50]] },
+  { model: 'MI-RMN14K', petname: '레드미 노트 14S 5G', red: false,
+    groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] },
+  { model: 'XT2601-2K', petname: '모토로라 엣지70', red: false,
+    groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] },
+  { model: 'XT2621-4K', petname: '모토로라 g77', red: false,
+    groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] },
+  { model: 'XT2529-2K', petname: '모토로라 G56 5G', red: true,
+    groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] },
+  { model: 'SM-A185NK-KP', petname: '산리오캐릭터즈 키즈폰', red: false,
+    groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] },
+  { model: 'SM-A185NK', petname: '갤럭시 A18', red: false,
+    groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] },
+  { model: 'SM-A175NK-KP', petname: '폼폼푸린 키즈폰', red: false,
+    groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] },
+  { model: 'SM-A175NK', petname: '갤럭시 A17', red: false,
+    groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] },
+  { model: 'AT-M130K', petname: '시나모롤 키즈폰', red: false,
+    groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] },
+  { model: 'MI-RM14CK', petname: '레드미 14C', red: false,
+    groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] },
+  { model: 'Z2339K', petname: 'ZTE 블레이드 폴더', red: false,
+    groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] }
+];
+
+/* 사진 단가(천 원) → 저장 단가(원). 매장 기준 −30,000원을 뺍니다. */
+function dec2026Unit(photoValue) {
+  return Math.round(Number(photoValue) || 0) * 1000 - DEC_2026_MRA01_CUT;
+}
+
 /* 예시 정책·단가를 DB에 채웁니다. (이미 있으면 건드리지 않음) */
 function installDemoPolicies(db) {
   db = db || DB;
@@ -1141,7 +1232,8 @@ function ensurePolicyUnitSeed(db, demoRows) {
   db = db || DB;
   if (!db) return 0;
   if (Number(db.unitSeedVersion || 0) >= POLICY_UNIT_SEED_VERSION) return 0;
-  const month = monthKey(todayISO());
+  // 이 시드의 단가는 telnara-SC 2026-11 화면에서 읽은 값입니다. 달이 바뀌어도 2026-11 자리에 남깁니다.
+  const month = POLICY_UNIT_SEED_MONTH;
   const now = new Date().toISOString();
   if (!Array.isArray(db.policies)) db.policies = [];
   if (!Array.isArray(db.unitPrices)) db.unitPrices = [];
@@ -1205,6 +1297,88 @@ function ensurePolicyUnitSeed(db, demoRows) {
   });
 
   db.unitSeedVersion = POLICY_UNIT_SEED_VERSION;
+  return added;
+}
+
+/*
+ * 2026-12 MRA-01 단가를 DB에 채웁니다.
+ *   · 이미 있는 행은 그대로 둡니다(사용자가 고친 값 보호). 시스템이 깔아 둔 예시 행(demo)만 12월 값으로 맞춥니다.
+ *   · 다른 달(2026-11 등)의 단가는 건드리지 않습니다.
+ *   · 정책 카드(MRA-01)가 없으면 만들고, 시스템이 만든 카드면 12월 기준으로 기간·지급기준을 맞춥니다.
+ */
+function ensureDecemberMRA01Seed(db) {
+  db = db || DB;
+  if (!db) return 0;
+  if (Number(db.decSeedVersion || 0) >= DEC_2026_MRA01_SEED_VERSION) return 0;
+  const month = DEC_2026_MRA01_MONTH;
+  const code = DEC_2026_MRA01_CODE;
+  const now = new Date().toISOString();
+  if (!Array.isArray(db.policies)) db.policies = [];
+  if (!Array.isArray(db.unitPrices)) db.unitPrices = [];
+
+  const card = db.policies.find(function (p) { return p && p.code === code; });
+  if (!card) {
+    db.policies.push({
+      id: 'pol-' + code, code: code, name: '소매 기본 정책', channel: '소매',
+      startDate: month + '-01', endDate: '', joinTypes: ['010', 'MNP', '기변'],
+      contract: '12/24', supportTypes: ['단말할인', '요금할인'], planLimit: '', confirmCondition: '',
+      guide: DEC_2026_MRA01_GUIDE, extraSupportTiers: [], order: (db.policies.length || 0) + 1,
+      createdAt: now, updatedAt: now, demo: true, source: 'telnara-2026-12'
+    });
+  } else if (card.demo === true) {
+    // 시스템이 깔아 둔 카드만 12월 기준으로 맞춥니다. (사용자가 고친 카드는 그대로)
+    card.startDate = month + '-01';
+    card.guide = DEC_2026_MRA01_GUIDE;
+    card.supportTypes = ['단말할인', '요금할인'];
+    card.joinTypes = ['010', 'MNP', '기변'];
+    card.source = 'telnara-2026-12';
+    card.updatedAt = now;
+  }
+
+  const byKey = {};
+  db.unitPrices.forEach(function (r) {
+    if (!r) return;
+    byKey[[r.month, r.code, r.segment, String(r.model || '').toUpperCase()].join('|')] = r;
+  });
+  let added = 0;
+  DEC_2026_MRA01_ROWS.forEach(function (item) {
+    const note = item.red ? DEC_2026_MRA01_NOTE : '';
+    SEGMENT_KEYS.forEach(function (seg, i) {
+      const group = item.groups[DEC_2026_MRA01_SEG_MAP[i]] || [0, 0, 0];
+      const v = [dec2026Unit(group[0]), dec2026Unit(group[1]), dec2026Unit(group[2])];
+      const key = [month, code, seg, String(item.model).toUpperCase()].join('|');
+      const existing = byKey[key];
+      if (existing) {
+        if (existing.demo === true) {
+          existing.p010 = v[0]; existing.mnp = v[1]; existing.change = v[2];
+          if (!existing.petname) existing.petname = item.petname;
+          existing.memo = note;
+          existing.disabled = false;
+          existing.source = 'telnara-2026-12';
+        }
+        return;
+      }
+      db.unitPrices.push({
+        id: uid('up'), month: month, code: code, segment: seg, model: item.model, petname: item.petname,
+        p010: v[0], mnp: v[1], change: v[2], memo: note, disabled: false,
+        source: 'telnara-2026-12', demo: true, createdAt: now
+      });
+      byKey[key] = true;
+      added += 1;
+    });
+  });
+
+  // 모델 마스터 — 단가표에 있는 모델은 목록에서 고를 수 있게 이름만 올려 둡니다. (출고가는 확인 전까지 0)
+  if (!Array.isArray(db.modelMaster)) db.modelMaster = [];
+  const have = {};
+  db.modelMaster.forEach(function (m) { if (m && m.model) have[String(m.model).toUpperCase()] = true; });
+  DEC_2026_MRA01_ROWS.forEach(function (item) {
+    if (have[String(item.model).toUpperCase()]) return;
+    db.modelMaster.push({ model: item.model, petname: item.petname, listPrice: 0, priceSource: '출고가 미확인 (2026-12 정책표)', source: 'telnara-2026-12' });
+    have[String(item.model).toUpperCase()] = true;
+  });
+
+  db.decSeedVersion = DEC_2026_MRA01_SEED_VERSION;
   return added;
 }
 

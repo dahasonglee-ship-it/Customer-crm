@@ -1409,6 +1409,10 @@ body:not(.shared-mode) .shared-only { display: none; }
 .unit-table td { padding: 6px 8px; }
 .unit-table th.num { text-align: right; }
 .unit-table .center-cell { text-align: center; }
+/* 비고 (예: 1월 정책 미운영) — 눈에 띄게 */
+.unit-table .note-cell { font-size: 11.5px; color: var(--warn); }
+.unit-table .note-cell::placeholder { color: var(--muted-2); }
+.unit-table .note-cell:focus { color: var(--ink); }
 .unit-foot {
   display: flex;
   align-items: center;
