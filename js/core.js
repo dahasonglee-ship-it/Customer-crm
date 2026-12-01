@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 6;
+const APP_VERSION = 11;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -651,6 +651,7 @@ function syncActivationUsedPhone(a) {
   if (exist) {
     exist.customerId = a.customerId;
     exist.kind = '중고폰';
+    exist.model = used.model;
     exist.title = title;
     exist.date = a.date || todayISO();
     exist.buyPrice = used.buy;
@@ -666,6 +667,7 @@ function syncActivationUsedPhone(a) {
     customerId: a.customerId,
     kind: '중고폰',
     title: title,
+    model: used.model,
     date: a.date || todayISO(),
     status: '완료',
     memo: '개통 등록에서 함께 적은 중고폰',
@@ -843,6 +845,7 @@ function blankDB() {
     policies: [],
     unitPrices: [],
     modelMaster: [],
+    skillCriteria: {},
     unitSeedVersion: 0,
     decSeedVersion: 0,
     settings: { taxRate: TAX_RATE_DEFAULT },
@@ -868,6 +871,12 @@ function migrate(raw) {
     if (c.linkedActivationId == null) c.linkedActivationId = '';
     return c;
   });
+  // 실력지표(구분·부가서비스·보험·제휴카드 완료) — 필드가 없는 기존 건은 휴대폰/없음으로 안전하게 채웁니다.
+  if (typeof normalizeActivationSkillFields === 'function') {
+    out.activations = out.activations.filter(function (a) { return a && typeof a === 'object'; })
+      .map(function (a) { normalizeActivationSkillFields(a); return a; });
+  }
+  if (!out.skillCriteria || typeof out.skillCriteria !== 'object' || Array.isArray(out.skillCriteria)) out.skillCriteria = {};
   // 소매 매장이라 도매 정책은 쓰지 않습니다. 예시로 깔렸던 도매 정책·단가를 정리합니다.
   // (채널이 '도매'인 예시만 지우고, 직접 만든 정책은 건드리지 않습니다)
   const droppedCodes = {};

@@ -109,6 +109,8 @@ function renderDashboard(params) {
         '</span><div><span class="stat-label">상담 기록</span><strong class="stat-value">' + st.consults + '<span>건</span></strong>' + delta(st.consults, prev.consults, '건') + '</div></div>' +
     '</div>' +
 
+    (typeof skillCardHtml === 'function' ? skillCardHtml(key) : '') +
+
     '<div class="dash-grid">' +
       '<div class="card">' +
         '<div class="card-head"><h3>오늘 미처리 업무</h3><span class="sub">전체 ' + counts.total + '건</span>' +
@@ -148,8 +150,10 @@ function renderDashboard(params) {
 
 ACTIONS['dash-month'] = function (el) {
   const key = shiftMonth(App.dashMonth || monthKey(todayISO()), Number(el.dataset.delta) || 0);
+  App.skillNotice = null;
   navigate('dashboard', { month: key });
 };
 ACTIONS['dash-this-month'] = function () {
+  App.skillNotice = null;
   navigate('dashboard', { month: monthKey(todayISO()) });
 };

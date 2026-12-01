@@ -1249,3 +1249,297 @@ check('11월 단가표는 모델명 맞추기를 넣어도 그대로다', functi
   eq(out.rec.settle.rebateSum, 300000, 'MRA-03 240,000 + MRA-01 60,000');
   eq(unitRowFor('2026-11', 'MRA-01', '90K', 'SM-S942N').model, 'SM-S942N', '11월은 같은 이름의 행');
 });
+
+/* ==========================================================================
+   실력지표 관리 (MRA/MWA-00-02)
+   ========================================================================== */
+function skillAct(over) {
+  return Object.assign({
+    id: 'sa-' + Math.random().toString(36).slice(2, 7),
+    customerId: 'k1', type: '무선', date: '2026-11-10', joinType: '기변',
+    plan: '초이스110', device: '갤럭시 S25 (SM-S931N)', model: 'SM-S931N', petname: '갤럭시 S25',
+    listPrice: 1155000, addons: [], insurance: '', status: '개통완료'
+  }, over || {});
+}
+function skillFixture(acts, extra) {
+  DB = blankDB();
+  DB.customers = [
+    { id: 'k1', name: '김철수', phone: '010-1111-1111', birth: '1990-01-01', status: '정상' },
+    { id: 'k2', name: '박영수', phone: '010-2222-2222', birth: '1960-05-05', status: '정상' },
+    { id: 'k3', name: '이순자', phone: '010-3333-3333', birth: '1945-03-03', status: '정상' },
+    { id: 'k4', name: '최민지', phone: '010-4444-4444', birth: '2001-07-07', status: '정상' }
+  ];
+  DB.activations = acts || [];
+  DB.cards = [];
+  DB.skillCriteria = {};
+  if (extra && extra.cards) DB.cards = extra.cards;
+  return DB;
+}
+
+check('실력지표 110K 초이스 가중치 — 1.0 / 1.2 / 1.5 / 1.7', function () {
+  skillFixture([skillAct()]);
+  eq(skillChoice110Weight(skillAct({ plan: '초이스110', addons: [] })).weight, 1.0, '초이스110 기본');
+  eq(skillChoice110Weight(skillAct({ plan: '초이스110', addons: ['유튜브'] })).weight, 1.2, '초이스110 + 유튜브');
+  eq(skillChoice110Weight(skillAct({ plan: '초이스130', addons: ['삼성'] })).weight, 1.2, '초이스130 + 삼성');
+  eq(skillChoice110Weight(skillAct({ plan: '초이스 더블', addons: ['유튜브', '디바이스'] })).weight, 1.7, '더블 유튜브+디바이스');
+  eq(skillChoice110Weight(skillAct({ plan: '초이스 더블', addons: ['디바이스'] })).weight, 1.7, '더블 디바이스만');
+  eq(skillChoice110Weight(skillAct({ plan: '초이스 더블', addons: ['유튜브', '넷플릭스'] })).weight, 1.5, '더블 유튜브+넷플릭스');
+  eq(skillChoice110Weight(skillAct({ plan: '초이스 더블', addons: [] })).weight, 1.0, '더블 기본');
+  var low = skillChoice110Weight(skillAct({ plan: '초이스110', listPrice: 850000 }));
+  eq(low.weight, 0, '출고가 90만원 미만은 0');
+  eq(low.reason, '출고가 90만원 미만', '미유치 사유');
+  eq(skillChoice110Weight(skillAct({ plan: '베이직30GB', listPrice: 1200000 })).weight, 0, '베이직은 0');
+  eq(skillChoice110Weight(skillAct({ plan: '초이스90', model: 'SM-S931N', listPrice: 950000 })).weight, 1.0, '초이스90 90만원대');
+  eq(skillChoice110Weight(skillAct({ plan: '초이스90', model: 'SM-S931N', listPrice: 800000 })).weight, 0, '초이스90 80만원대는 0');
+});
+
+check('실력지표 모수 제외 — 세컨·중고·키즈·만65/75세·신규 70만원 미만', function () {
+  skillFixture([skillAct()]);
+  var m = '2026-11';
+  var f = function (over) { return skillRecordFlags(skillAct(over), m); };
+  ok(!f({ bizType: '세컨디바이스' }).base && !f({ bizType: '세컨디바이스' }).wireless, '세컨디바이스는 둘 다 제외');
+  ok(!f({ bizType: '중고/자급/선불/USIM' }).base && !f({ bizType: '중고/자급/선불/USIM' }).wireless, '중고·자급은 둘 다 제외');
+  var kid = f({ bizType: '키즈' });
+  ok(!kid.base && kid.wireless, '키즈는 모수만 제외 (무선실적 인정)');
+  var old75 = f({ customerId: 'k3' });
+  ok(!old75.base && old75.wireless, '만 75세 이상은 모수만 제외');
+  var old65 = f({ customerId: 'k2', plan: '베이직30GB', segment: '61K', listPrice: 0 });
+  ok(!old65.base && old65.wireless, '만 65세 + 초이스110 미만은 모수만 제외');
+  ok(f({ customerId: 'k2', plan: '초이스110', segment: '110K' }).base, '만 65세라도 초이스110 이면 모수 포함');
+  var newbie = f({ joinType: '010', listPrice: 600000 });
+  ok(!newbie.base && !newbie.wireless, '신규 · 출고가 70만원 미만은 둘 다 제외');
+  ok(f({ device: '갤럭시 워치8 (SM-L705N)', model: 'SM-L705N' }).reason === '태블릿·워치 등', '워치 단말은 제외');
+  skillFixture([skillAct(), skillAct({ type: '유선', device: '기가 인터넷', plan: '프리미엄' })]);
+  var s = skillSummary('2026-11');
+  eq(s.baseCount, 1, '유선은 실력지표에 들어가지 않는다');
+});
+
+check('실력지표 11월 예시 — 4.7 / 6건 = 78.3% → 60P · 등급 55P↑ · 게이지 57%', function () {
+  skillFixture([
+    skillAct({ id: 'a1', plan: '초이스110', addons: ['유튜브'], listPrice: 1200000 }),
+    skillAct({ id: 'a2', plan: '초이스 더블', addons: ['유튜브', '넷플릭스'], listPrice: 1250000 }),
+    skillAct({ id: 'a3', plan: '초이스110', listPrice: 1200000 }),
+    skillAct({ id: 'a4', plan: '초이스90', model: 'SM-S931N', listPrice: 950000 }),
+    skillAct({ id: 'a5', plan: '베이직30GB', segment: '61K', listPrice: 1200000 }),
+    skillAct({ id: 'a6', plan: '베이직30GB', segment: '61K', listPrice: 1200000 })
+  ]);
+  var s = skillSummary('2026-11');
+  eq(s.source, 'builtin', '11월은 기본 기준표 고정');
+  eq(s.baseCount, 6, '모수');
+  eq(s.wirelessPerfCount, 6, '무선실적');
+  near(s.items.choice110.num, 4.7, '가중치 합 1.2+1.5+1.0+1.0');
+  near(s.items.choice110.rate, 78.3, '유치율');
+  eq(s.items.choice110.points, 60, '110K 배점');
+  near(s.items.choice110.next.need, 0.1, '80%까지 +0.1건');
+  eq(s.items.essentialL.points, 0, '필수팩L 0P');
+  eq(s.items.essentialL.next.need, 3, '50%까지 +3건');
+  eq(s.items.affiliateLife.next.need, 2, '18%까지 +2건');
+  eq(s.total, 60, '합산 60P');
+  eq(s.targetPoints, 105, '목표');
+  eq(s.short, 45, '남은 45P');
+  eq(s.gaugePct, 57, '게이지 57%');
+  eq(s.gradeLabel, '55P↑', '등급');
+  eq(s.perBase, 10, '건당 10');
+  eq(s.expectedPay, 60, '예상 지급 10 × 6');
+});
+
+check('실력지표 세부 조정 — 상조 추가 건수가 제휴카드+상조 분자에 더해진다', function () {
+  skillFixture([
+    skillAct({ id: 'b1', plan: '초이스110', addons: ['유튜브'], listPrice: 1200000 }),
+    skillAct({ id: 'b2', plan: '초이스 더블', addons: ['유튜브', '넷플릭스'], listPrice: 1250000 }),
+    skillAct({ id: 'b3', plan: '초이스110', listPrice: 1200000 }),
+    skillAct({ id: 'b4', plan: '초이스90', model: 'SM-S931N', listPrice: 950000 }),
+    skillAct({ id: 'b5', plan: '베이직30GB', segment: '61K', listPrice: 1200000 }),
+    skillAct({ id: 'b6', plan: '베이직30GB', segment: '61K', listPrice: 1200000 })
+  ]);
+  eq(skillSummary('2026-11').total, 60, '상조 없이는 60P');
+  var one = skillSummary('2026-11', { extraLife: 1 });
+  near(one.items.affiliateLife.rate, 16.7, '상조 1건은 16.7%');
+  eq(one.items.affiliateLife.points, 0, '18% 미만이라 0P');
+  eq(one.total, 60, '합계는 그대로 60P');
+  var two = skillSummary('2026-11', { extraLife: 2 });
+  near(two.items.affiliateLife.rate, 33.3, '상조 2건은 33.3%');
+  eq(two.items.affiliateLife.points, 10, '23% 이상이라 10P');
+  eq(two.total, 70, '합계 70P');
+  eq(two.gradeLabel, '65P↑', '등급이 점수에 따라 바로 바뀐다');
+  eq(two.perBase, 15, '건당 15');
+});
+
+check('실력지표 365폰케어 — 폰케어 초이스·더블 요금제는 분모·분자에서 빠진다', function () {
+  skillFixture([
+    skillAct({ id: 'c1', plan: '초이스 더블 폰케어', insurance: '365폰케어' }),
+    skillAct({ id: 'c2', plan: '초이스110', insurance: '365폰케어' }),
+    skillAct({ id: 'c3', plan: '초이스110', insurance: '' })
+  ]);
+  var s = skillSummary('2026-11');
+  eq(s.phoneCareExcluded, 1, '폰케어 초이스 1건 제외');
+  eq(s.items.phoneCare.den, 2, '365폰케어 분모는 2건');
+  eq(s.items.phoneCare.num, 1, '보험 가입 1건');
+  near(s.items.phoneCare.rate, 50, '50%');
+  eq(s.items.phoneCare.points, 5, '50% 구간 5P');
+});
+
+check('실력지표 제휴카드+상조 — 연결 카드 완료일이 그 달 말일 이내여야 유치', function () {
+  skillFixture([
+    skillAct({ id: 'd1', plan: '초이스110' }),
+    skillAct({ id: 'd2', plan: '초이스110' }),
+    skillAct({ id: 'd3', plan: '초이스110' })
+  ], {
+    cards: [
+      { id: 'cd1', kind: '제휴카드', customerId: 'k1', title: 'KB카드', date: '2026-11-05', status: '완료', linkedActivationId: 'd1' },
+      { id: 'cd2', kind: '제휴카드', customerId: 'k1', title: '우리카드', date: '2026-12-03', status: '완료', linkedActivationId: 'd2' },
+      { id: 'cd3', kind: '제휴카드', customerId: 'k1', title: '신한카드', date: '2026-11-20', status: '미완료', linkedActivationId: 'd3' }
+    ]
+  });
+  var s = skillSummary('2026-11');
+  var byId = {};
+  s.items.affiliateLife.rows.forEach(function (r) { byId[r.row.a.id] = r; });
+  ok(byId.d1.ok, '완료 + 말일 이내 = 유치');
+  ok(!byId.d2.ok && byId.d2.reason === '기한 초과', '말일 이후 완료는 미유치');
+  ok(!byId.d3.ok && byId.d3.reason === '카드 미완료', '미완료 카드는 미유치');
+  eq(s.items.affiliateLife.num, 1, '유치 1건');
+  // 개통 건의 '제휴카드 완료' 체크도 같은 실적으로 잡힌다.
+  skillFixture([skillAct({ id: 'e1', cardDone: true, cardDoneDate: '2026-11-15' })]);
+  ok(skillSummary('2026-11').items.affiliateLife.rows[0].ok, '개통 건 체크도 유치');
+});
+
+check('실력지표 기준표 — 11월은 고정, 12월은 없음 → 가져오기/저장', function () {
+  skillFixture([skillAct({ id: 'f1', date: '2026-12-01' })]);
+  eq(skillConfigForMonth('2026-11').source, 'builtin', '11월은 기본 기준표');
+  DB.skillCriteria['2026-11'] = { targetPoints: 200 };
+  eq(skillConfigForMonth('2026-11').config.targetPoints, 105, '11월 저장본은 무시된다');
+  var dec = skillConfigForMonth('2026-12');
+  eq(dec.source, 'missing', '12월은 기준 없음');
+  eq(dec.config, null, '기준 없으면 점수 계산 안 함');
+  var s = skillSummary('2026-12');
+  eq(s.total, 0, '기준 없으면 점수는 계산하지 않는다');
+  eq(s.gradeLabel, '기준 없음', '기준 없음 표시');
+  eq(s.items.choice110.rate, 100, '유치율은 기준표 없이도 집계');
+  var src = skillConfigCopySource('2026-12');
+  eq(src.sourceMonth, '2026-11', '가져올 원본은 11월 기본 기준표');
+  eq(src.source, 'builtin', '기본 기준표');
+  skillSaveConfig('2026-12', src.config, src.sourceMonth);
+  eq(skillConfigForMonth('2026-12').source, 'saved', '저장하면 그 달 기준표');
+  eq(skillConfigForMonth('2026-12').config.copiedFrom, '2026-11', 'copiedFrom 기록');
+  // 12월 기준을 직접 고치면 그 달 점수에만 쓰인다.
+  skillSaveConfig('2026-12', { targetPoints: 60, minPerfCount: 1, gradeTable: [{ minPoints: 30, rewardPerBase: 7 }],
+    indicators: { choice110: { maxPoints: 50, tiers: [{ minRate: 50, points: 50 }] } } });
+  var dec2 = skillSummary('2026-12');
+  eq(dec2.targetPoints, 60, '수정한 목표');
+  eq(dec2.gradeLabel, '30P↑', '수정한 등급');
+  eq(dec2.perBase, 7, '수정한 건당 금액');
+  eq(skillConfigForMonth('2026-11').config.targetPoints, 105, '다른 달은 그대로');
+});
+
+check('실력지표 기준 저장 검증 — 오류 문구와 정규화', function () {
+  var bad = { targetPoints: 0, minPerfCount: -1, gradeTable: [], indicators: {} };
+  var errors = skillValidateConfigDraft(bad);
+  ok(errors.indexOf('목표 점수는 1P 이상이어야 합니다.') !== -1, '목표 점수 오류');
+  ok(errors.indexOf('최소 모수 건수는 0건 이상이어야 합니다.') !== -1, '최소 모수 오류');
+  ok(errors.some(function (e) { return e.indexOf('구간 기준을 1개 이상') !== -1; }), '구간 오류');
+  ok(errors.indexOf('등급 기준을 1줄 이상 넣어 주세요.') !== -1, '등급 오류');
+  var zeroGrade = skillValidateConfigDraft({
+    targetPoints: 105, minPerfCount: 20, gradeTable: [{ minPoints: 0, rewardPerBase: 10 }],
+    indicators: { choice110: { maxPoints: 10, tiers: [{ minRate: 95, points: 10 }] }, essentialL: { maxPoints: 10, tiers: [{ minRate: 50, points: 5 }] },
+      phoneCare: { maxPoints: 10, tiers: [{ minRate: 50, points: 5 }] }, affiliateLife: { maxPoints: 10, tiers: [{ minRate: 18, points: 5 }] } }
+  });
+  ok(zeroGrade.indexOf('등급 1: 최소 점수는 1P 이상이어야 합니다.') !== -1, '등급 최소 점수 오류');
+  var dup = skillValidateConfigDraft({
+    targetPoints: 105, minPerfCount: 20,
+    gradeTable: [{ minPoints: 55, rewardPerBase: 10 }, { minPoints: 55, rewardPerBase: 20 }],
+    indicators: { choice110: { maxPoints: 10, tiers: [{ minRate: 95, points: 20 }] }, essentialL: { maxPoints: 10, tiers: [{ minRate: 50, points: 5 }] },
+      phoneCare: { maxPoints: 10, tiers: [{ minRate: 50, points: 5 }] }, affiliateLife: { maxPoints: 10, tiers: [{ minRate: 18, points: 5 }] } }
+  });
+  ok(dup.some(function (e) { return e.indexOf('기준이 겹칩니다') !== -1; }), '등급 중복');
+  ok(dup.some(function (e) { return e.indexOf('항목 배점(10P)보다 큽니다') !== -1; }), '구간 배점 초과');
+  var norm = skillNormalizeConfig({ targetPoints: '999', minPerfCount: '-3',
+    gradeTable: [{ minPoints: '60', rewardPerBase: '12' }, { minPoints: '55', rewardPerBase: '9' }],
+    indicators: { essentialL: { maxPoints: '10', tiers: [{ minRate: '50', points: '5' }, { minRate: '50', points: '3' }] } } }, '2026-12');
+  eq(norm.targetPoints, 500, '목표는 500 상한');
+  eq(norm.minPerfCount, 0, '최소 모수는 0 하한');
+  eq(norm.gradeTable[0].minPoints, 60, '등급 내림차순');
+  eq(norm.indicators.essentialL.tiers.length, 1, '같은 기준%는 하나만');
+  eq(norm.indicators.essentialL.tiers[0].points, 5, '같은 기준%는 배점이 큰 쪽');
+  eq(norm.indicators.choice110.tiers.length, 9, '비어 있는 항목은 기본 구간');
+});
+
+check('실력지표 카드 — 2026-11 카드와 2026-12 기준 없음 안내가 그려진다', function () {
+  skillFixture([skillAct({ id: 'g1', plan: '초이스110', listPrice: 1200000 })]);
+  var nov = renderDashboard({ month: '2026-11' });
+  ok(nov.indexOf('실력지표 관리 (MRA/MWA-00-02 · 2026년 11월)') !== -1, '11월 카드 제목');
+  ok(nov.indexOf('모수실적 1건 (무선실적 1건 · 20건 미달)') !== -1, '모수 줄');
+  ok(nov.indexOf('skill-item') !== -1 && nov.indexOf('110K 이상 초이스') !== -1, '4개 항목 카드');
+  ok(nov.indexOf('data-action="skill-adjust"') !== -1, '11월 기준표가 있으면 세부 조정 버튼이 있다');
+  var dec = renderDashboard({ month: '2026-12' });
+  ok(dec.indexOf('이번 달 실력지표 기준이 없습니다') !== -1, '12월 기준 없음 안내');
+  ok(dec.indexOf('전월 실력지표 기준 가져오기') !== -1, '가져오기 버튼');
+  ok(dec.indexOf('새로 입력') !== -1, '새로 입력 버튼');
+});
+
+check('실력지표 — 개통 저장 값(구분·부가서비스·보험·제휴카드)이 레코드에 담긴다', function () {
+  DB = seedData();
+  var payload = activationPayloadOf(fakeFD({
+    customerId: 'c1', device: '갤럭시 S25 (SM-S931N)', plan: '초이스110', date: '2026-11-20',
+    joinType: '기변', supportType: '공시지원금', bizType: '키즈', insurance: '365폰케어',
+    cardDone: '1', cardDoneDate: '2026-11-21', addons: ['필수팩L', '유튜브'], addonsExtra: '스마트기기보험, 유튜브'
+  }), '무선');
+  eq(payload.bizType, '키즈', '구분');
+  eq(payload.addons.join('|'), '필수팩L|유튜브|스마트기기보험', '부가서비스 (중복 제거)');
+  eq(payload.insurance, '365폰케어', '보험');
+  eq(payload.cardDone, true, '제휴카드 완료');
+  eq(payload.cardDoneDate, '2026-11-21', '제휴카드 완료일');
+  var plain = activationPayloadOf(fakeFD({ customerId: 'c1', device: '갤럭시 S25', plan: '초이스110', date: '2026-11-20' }), '무선');
+  eq(plain.bizType, '휴대폰', '기본 구분');
+  eq(plain.addons.length, 0, '기본 부가서비스 없음');
+  eq(plain.insurance, '', '기본 보험 없음');
+  eq(plain.cardDone, false, '기본 제휴카드 미완료');
+});
+
+check('실력지표 — 옛 자료(migrate)는 휴대폰·부가 없음으로 안전하게 채운다', function () {
+  var legacy = seedData();
+  delete legacy.activations[0].bizType;
+  delete legacy.activations[0].addons;
+  delete legacy.activations[0].insurance;
+  legacy.skillCriteria = undefined;
+  var m = migrate(legacy);
+  eq(m.activations[0].bizType, '휴대폰', '기본 구분');
+  ok(Array.isArray(m.activations[0].addons) && m.activations[0].addons.length === 0, '부가서비스 없음');
+  eq(m.activations[0].insurance, '', '보험 없음');
+  ok(m.skillCriteria && typeof m.skillCriteria === 'object', '기준표 저장 자리');
+});
+
+/* ---------------------- 중고폰 제품(모델명) 선택 ---------------------- */
+check('중고폰 모델 선택 — 단가표 기종과 자주 쓰는 중고폰을 함께 찾는다', function () {
+  DB = seedData();
+  var all = usedPhoneModelList('');
+  ok(all.length > 20, '목록이 충분히 있어야 합니다');
+  ok(all.some(function (o) { return o.group === '단가표'; }), '단가표 기종');
+  ok(all.some(function (o) { return o.group === '자주 쓰는 중고폰'; }), '자주 쓰는 중고폰');
+  var hit = usedPhoneModelList('아이폰 14');
+  ok(hit.length > 0, '아이폰 14 검색');
+  ok(hit.every(function (o) { return o.label.toUpperCase().indexOf('아이폰 14') !== -1; }), '검색어가 모두 들어간다');
+  var model = usedPhoneModelList('SM-S931');
+  ok(model.some(function (o) { return o.model === 'SM-S931N'; }), '모델명으로도 찾는다');
+  var pet = usedPhoneModelList('갤럭시 S25');
+  ok(pet.length > 0, '펫네임으로도 찾는다');
+  eq(usedPhoneModelList('없는기종xyz').length, 0, '맞는 기종이 없으면 빈 목록');
+  var html = usedModelOptionsHtml('아이폰 14', 'used');
+  ok(html.indexOf('data-action="used-model-pick"') !== -1, '고르는 버튼');
+  ok(html.indexOf('data-field="used"') !== -1, '어느 칸인지 표시');
+  ok(usedModelDatalistHtml().indexOf('<datalist id="used-model-list">') !== -1, '직접 입력용 목록');
+});
+
+check('중고폰 모델 선택 — 개통 등록에서 고른 모델이 중고폰 목록에 연결된다', function () {
+  DB = seedData();
+  var payload = activationPayloadOf(fakeFD({
+    customerId: 'c1', device: '갤럭시 S25 (SM-S931N)', plan: '초이스110', date: '2026-11-20',
+    usedPhoneModel: '아이폰 14 프로 256GB', usedPhoneBuy: '400000', usedPhoneSell: '500000'
+  }), '무선');
+  var rec = saveActivationRecord(payload, '');
+  var card = usedPhoneCardForActivation(rec.id);
+  ok(card, '중고폰 목록에 자동 등록');
+  ok(String(card.title).indexOf('아이폰 14 프로 256GB') !== -1, '고른 모델명이 내용에 들어간다');
+  eq(card.model, '아이폰 14 프로 256GB', '모델도 함께 저장');
+  eq(card.buyPrice, 400000, '매입단가');
+  eq(card.settleAmount, 500000, '수납·송금');
+});

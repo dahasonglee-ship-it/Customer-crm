@@ -16,7 +16,7 @@ except ImportError:
     sys.exit(2)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FILES = ["js/core.js", "js/points.js", "js/ops.js", "js/policies.js", "js/customers.js", "js/calendar.js", "js/consult.js", "js/dashboard.js", "js/data.js"]
+FILES = ["js/core.js", "js/points.js", "js/ops.js", "js/policies.js", "js/customers.js", "js/calendar.js", "js/consult.js", "js/dashboard.js", "js/skill.js", "js/data.js"]
 
 PRELUDE = r"""
 var window = {};
@@ -88,6 +88,19 @@ def html_checks(root: pathlib.Path) -> list:
     check("모바일 하단 메뉴에서 개통고객은 #/ops, 악세사리는 #/accessories 로 간다",
           ("ops", "개통고객") in bot and ("accessories", "악세사리") in bot,
           "하단 메뉴: " + str(bot))
+
+    # 실력지표 화면 파일 · PWA 캐시 · 시트 열
+    check("index.html 이 js/skill.js 를 불러온다",
+          'src="js/skill.js"' in html, "script 태그가 없습니다")
+    sw = (root / "sw.js").read_text(encoding="utf-8")
+    check("sw.js 캐시 버전이 customer-crm-v11 이다",
+          "customer-crm-v11" in sw, "CACHE_VERSION 확인")
+    check("sw.js 가 js/skill.js 를 캐시 목록에 넣었다",
+          "./js/skill.js" in sw, "APP_SHELL 확인")
+    gs = (root / "apps-script" / "Code.gs").read_text(encoding="utf-8")
+    for col in ["실적구분", "부가서비스", "보험"]:
+        check("Code.gs '개통' 탭에 '%s' 열이 있다" % col,
+              ("'%s'" % col) in gs, "열 이름이 없습니다")
     return results
 
 

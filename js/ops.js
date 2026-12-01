@@ -447,6 +447,7 @@ function opsRows() {
         '<div><div class="cc-name">' + esc(customerName(c.customerId)) + '</div><div class="muted-text" style="font-size:11px">' + esc((customerById(c.customerId) || {}).carrier || '') + '</div></div></div></td>' +
       '<td data-label="구분">' + statusBadge(c.kind) + '</td>' +
       '<td data-label="내용"><strong>' + esc(c.title) + '</strong>' + (c.memo ? '<br><span class="muted-text" style="font-size:11px">' + esc(c.memo) + '</span>' : '') +
+        (used && c.model && String(c.title || '').indexOf(c.model) === -1 ? '<div class="muted-text" style="font-size:11px">' + esc(c.model) + '</div>' : '') +
         (c.linkedActivationId ? '<div class="muted-text" style="font-size:11px"><span class="badge info no-dot">개통 연동</span> ' + esc(((DB.activations.find(function (x) { return x.id === c.linkedActivationId; }) || {}).device) || '') + '</div>' : '') + '</td>' +
       '<td data-label="매입단가" class="nowrap num">' + (used ? moneyCell(usedPhoneBuy(c)) : dash) + '</td>' +
       '<td data-label="정산방식" class="nowrap">' + (used ? settleMethodBadge(usedPhoneMethod(c)) : dash) + '</td>' +
@@ -638,7 +639,13 @@ function openOpsForm(kind, id, type) {
         field('등록일', 'date', rec ? rec.date : todayISO(), { type: 'date', required: true }) +
         selectField('상태', 'status', rec ? rec.status : '미완료', ['미완료', '완료']) +
       '</div>' +
+      '<div data-card-link-block' + (kindVal === '중고폰' ? ' hidden' : '') + '>' +
+        '<label class="field"><span>연결 개통 건 <span class="muted" style="font-weight:500">(제휴카드 실적 연결)</span></span>' +
+          '<select name="linkedActivationId">' + cardLinkOptionsHtml(rec ? rec.linkedActivationId : '') + '</select>' +
+          '<span class="hint">연결한 개통 건의 ‘제휴카드+상조’ 실력지표 유치 1건으로 잡힙니다. 완료일이 그 달 말일을 넘으면 미유치입니다.</span></label>' +
+      '</div>' +
       usedPhoneFieldsHtml(rec) +
+      usedModelDatalistHtml() +
       textareaField('메모', 'memo', rec ? rec.memo : '', { rows: 2, placeholder: '필요 서류·확인 사항' });
   }
 
@@ -657,7 +664,19 @@ function openOpsForm(kind, id, type) {
   if (cardForm) {
     const block = cardForm.querySelector('[data-used-block]');
     if (block && !block.hidden) usedFormRefresh(cardForm);
+    if (typeof usedModelSuggestBind === 'function') usedModelSuggestBind(cardForm);
   }
+}
+
+/* 제휴카드에 연결할 개통 건 목록 (최근 100건) */
+function cardLinkOptionsHtml(selectedId) {
+  const list = (DB.activations || []).slice().sort(byDateDesc('date')).slice(0, 100);
+  let html = '<option value="">연결 안 함 (고객만 연결)</option>';
+  list.forEach(function (a) {
+    html += '<option value="' + esc(a.id) + '"' + (a.id === selectedId ? ' selected' : '') + '>' +
+      esc(customerName(a.customerId) + ' · ' + fmtDate(a.date) + ' · ' + (a.device || '단말기 미입력')) + '</option>';
+  });
+  return html;
 }
 
 /* 구분이 중고폰일 때만 보이는 매입단가·정산방식·수납·송금 금액 칸 */
@@ -668,6 +687,10 @@ function usedPhoneFieldsHtml(rec) {
   return '<div data-used-block' + (isUsedPhone(rec) ? '' : ' hidden') + '>' +
     '<p class="section-label">중고폰 매입 · 매출 정산</p>' +
     '<div class="form-grid">' +
+      '<label class="field"><span>중고폰 제품(모델)</span>' +
+        '<input type="text" name="model" value="' + esc(r.model || '') + '" data-model-input="card" list="used-model-list" autocomplete="off" placeholder="예) 아이폰 14 프로 256GB">' +
+        usedModelSuggestHtml('card') +
+        '<span class="hint">단가표 기종이나 자주 쓰는 중고폰에서 고르세요. 직접 입력도 됩니다.</span></label>' +
       '<label class="field"><span>매입단가 (원)</span>' +
         '<input type="text" name="buyPrice" value="' + value(r.buyPrice) + '" inputmode="numeric" data-live="used" placeholder="예) 320,000">' +
         '<span class="hint">중고폰을 사들인 가격 (비용)</span></label>' +
@@ -698,11 +721,14 @@ function usedFormRefresh(form) {
 CHANGES['card-kind'] = function (el) {
   const form = el.closest('form[data-form="ops-save"]');
   if (!form) return;
-  const block = form.querySelector('[data-used-block]');
-  if (!block) return;
   const used = el.value === '중고폰';
-  block.hidden = !used;
-  if (used) usedFormRefresh(form);
+  const block = form.querySelector('[data-used-block]');
+  if (block) {
+    block.hidden = !used;
+    if (used) usedFormRefresh(form);
+  }
+  const linkBlock = form.querySelector('[data-card-link-block]');
+  if (linkBlock) linkBlock.hidden = used;
 };
 
 LIVES['used'] = function (el) {
@@ -811,6 +837,39 @@ function deviceDatalistHtml() {
   }).join('') + '</datalist>';
 }
 
+/* 부가서비스 빠른 선택 칩 (여러 개 선택) */
+function activationAddons(a) {
+  return Array.isArray(a && a.addons) ? a.addons.map(function (v) { return String(v || '').trim(); }).filter(Boolean) : [];
+}
+function addonKey(v) { return String(v == null ? '' : v).replace(/\s/g, '').toUpperCase(); }
+function addonChipsHtml(a) {
+  const list = activationAddons(a).map(addonKey);
+  return SKILL_ADDON_OPTIONS.map(function (o) {
+    const on = list.indexOf(addonKey(o)) !== -1;
+    return '<label class="check-chip' + (on ? ' on' : '') + '"><input type="checkbox" name="addons" value="' + esc(o) + '" data-live="addon-chip"' + (on ? ' checked' : '') + '>' + esc(o) + '</label>';
+  }).join('');
+}
+/* 칩에 없는 부가서비스(직접 입력)만 골라 보여 줍니다. */
+function addonExtraText(a) {
+  const known = SKILL_ADDON_OPTIONS.map(addonKey);
+  return activationAddons(a).filter(function (v) { return known.indexOf(addonKey(v)) === -1; }).join(', ');
+}
+LIVES['addon-chip'] = function (el) {
+  const chip = el.closest('.check-chip');
+  if (chip) chip.classList.toggle('on', !!el.checked);
+};
+function addonsOfFD(fd) {
+  const picked = (typeof fd.getAll === 'function' ? fd.getAll('addons') : []).map(function (v) { return String(v || '').trim(); });
+  const extra = String(fd.get('addonsExtra') || '').split(/[,，、\n]/).map(function (v) { return v.trim(); }).filter(Boolean);
+  const seen = {};
+  return picked.concat(extra).filter(function (v) {
+    const k = addonKey(v);
+    if (!k || seen[k]) return false;
+    seen[k] = true;
+    return true;
+  });
+}
+
 function openActivationForm(rec, type, presetCustomerId) {
   const a = rec || {};
   const month = App.polMonth || polMonth({});
@@ -892,12 +951,18 @@ function openActivationForm(rec, type, presetCustomerId) {
               '<input type="text" name="model" value="' + esc(a.model || '') + '" data-live="act" placeholder="예) SM-S931N" autocomplete="off">' +
               '<span class="hint">단말기 이름에서 자동으로 채워집니다.</span></label>' +
             '<label class="field"><span>펫네임</span><input type="text" name="petname" value="' + esc(a.petname || '') + '" data-live="act" placeholder="예) 갤럭시 S25" autocomplete="off"></label>' +
+            '<label class="field"><span>구분</span><select name="bizType">' +
+              SKILL_BIZ_TYPES.map(function (b) {
+                return '<option value="' + esc(b) + '"' + (b === skillBizTypeOf(a) ? ' selected' : '') + '>' + esc(b) + '</option>';
+              }).join('') +
+            '</select><span class="hint">세컨디바이스·중고/자급·키즈는 실력지표 모수에서 빠집니다.</span></label>' +
             field('번호', 'number', a.number, { placeholder: '010-0000-0000' }) +
             field('개통일', 'date', a.date || todayISO(), { type: 'date', required: true, extra: ' data-live="act"' }) +
             selectField('상태', 'status', a.status || '개통완료', ['진행중', '개통완료']) +
             field('판매자', 'seller', a.seller, { placeholder: '예) 김유진' }) +
           '</div>' +
           deviceDatalistHtml() +
+          usedModelDatalistHtml() +
           textareaField('메모', 'memo', a.memo, { rows: 2, placeholder: '사은품·약속 사항, 부가서비스 등' }) +
         '</div>' +
 
@@ -943,6 +1008,24 @@ function openActivationForm(rec, type, presetCustomerId) {
             '<label class="field"><span>변경 가능일</span><span class="calc-value" id="act-change-date">' + (changeDate ? fmtDate(changeDate) + ' (' + fmtDow(changeDate) + ')' : '—') + '</span>' +
               '<span class="hint">요금제 유지/변경과 기준일로 자동 계산됩니다.</span></label>' +
           '</div>' +
+          '<p class="section-label">실력지표 항목 (MRA/MWA-00-02)</p>' +
+          '<div class="form-grid">' +
+            '<div class="field full"><span>부가서비스</span>' +
+              '<div class="addon-chips">' + addonChipsHtml(a) + '</div>' +
+              '<input type="text" name="addonsExtra" value="' + esc(addonExtraText(a)) + '" data-live="act" autocomplete="off" placeholder="목록에 없는 부가서비스 (쉼표로 구분)">' +
+              '<span class="hint">필수팩L·글로벌FREE는 필수팩L 유치율, 유튜브·디바이스·넷플릭스·구글AI는 110K 초이스 가중치(1.2 · 1.5 · 1.7) 판정에 쓰입니다.</span></div>' +
+            '<label class="field"><span>보험</span><select name="insurance" data-live="act">' +
+              SKILL_INSURANCE_OPTIONS.map(function (o) {
+                return '<option value="' + esc(o.value) + '"' + (o.value === String(a.insurance || '') ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+              }).join('') +
+            '</select><span class="hint">365폰케어(또는 다른 보험) 가입이면 365폰케어 항목 유치 1건입니다.</span></label>' +
+            '<div class="field"><span>제휴카드</span>' +
+              '<label class="check-chip' + (a.cardDone ? ' on' : '') + '" style="height:38px;justify-content:center"><input type="checkbox" name="cardDone" value="1" data-live="act"' + (a.cardDone ? ' checked' : '') + '>제휴카드 완료</label>' +
+              '<span class="hint">완료일이 그 달 말일 이내면 제휴카드+상조 유치 1건입니다.</span></div>' +
+            '<label class="field"><span>제휴카드 완료일</span>' +
+              '<input type="date" name="cardDoneDate" value="' + esc(String(a.cardDoneDate || '').slice(0, 10)) + '" data-live="act">' +
+              '<span class="hint">비워 두면 저장할 때 오늘로 들어갑니다.</span></label>' +
+          '</div>' +
           '<p class="section-label">MRA-00-01 무선Point</p>' +
           '<div class="score-box">' +
             '<div class="score-head"><strong>예상 점수</strong><span class="score-total"><b id="act-point-preview">–</b></span></div>' +
@@ -977,9 +1060,10 @@ function openActivationForm(rec, type, presetCustomerId) {
               '</div>' +
               '<p class="section-label">중고폰 매입 · 매출 <span class="muted" style="font-weight:500">(차액은 세금 없음)</span></p>' +
               '<div class="form-grid three">' +
-                '<label class="field"><span>중고폰 모델명</span>' +
-                  '<input type="text" name="usedPhoneModel" value="' + esc(a.usedPhoneModel || '') + '" data-live="act" autocomplete="off" placeholder="예) 아이폰 14 프로 256GB">' +
-                  '<span class="hint">고객과 연결되어 [제휴카드·중고폰]에 자동 등록됩니다.</span></label>' +
+                '<label class="field"><span>중고폰 제품(모델)</span>' +
+                  '<input type="text" name="usedPhoneModel" value="' + esc(a.usedPhoneModel || '') + '" data-live="act" data-model-input="used" list="used-model-list" autocomplete="off" placeholder="예) 아이폰 14 프로 256GB">' +
+                  usedModelSuggestHtml('used') +
+                  '<span class="hint">단가표 기종·자주 쓰는 중고폰에서 고르거나 직접 입력하세요. 고객과 연결되어 [제휴카드·중고폰]에 자동 등록됩니다.</span></label>' +
                 moneyFieldLive('매입금액', 'usedPhoneBuy', a.usedPhoneBuy, { placeholder: '400,000' }) +
                 moneyFieldLive('매출금액', 'usedPhoneSell', a.usedPhoneSell, { placeholder: '500,000' }) +
                 readOnlyField('중고폰 차액 (비과세)', 'act-used-diff', '매출 − 매입 · 세금 없음') +
@@ -1022,6 +1106,7 @@ function openActivationForm(rec, type, presetCustomerId) {
   const form = document.querySelector('#modal form[data-form="ops-save"]');
   if (form) {
     planSuggestBind(form);
+    if (typeof usedModelSuggestBind === 'function') usedModelSuggestBind(form);
     // 저장된 정책이 있는 건은 그 값을 그대로 두고, 새 건은 조건이 차면 기본 정책을 자동 적용합니다.
     form.dataset.policyAuto = codes.some(function (c) { return !!c; }) ? 'manual' : '';
     actApplyPoints(form, false);
@@ -1636,6 +1721,11 @@ function activationPayloadOf(fd, type) {
   const payload = {
     customerId: String(fd.get('customerId') || ''),
     type: type,
+    bizType: SKILL_BIZ_TYPES.indexOf(String(fd.get('bizType') || '')) !== -1 ? String(fd.get('bizType')) : '휴대폰',
+    addons: addonsOfFD(fd),
+    insurance: String(fd.get('insurance') || ''),
+    cardDone: !!fd.get('cardDone'),
+    cardDoneDate: fd.get('cardDone') ? (String(fd.get('cardDoneDate') || '').slice(0, 10) || date) : '',
     device: device, model: model, petname: petname,
     plan: plan, segment: segment, joinType: joinType, supportType: supportType, deviceKind: deviceKind, school: school,
     planKeep: planKeep,
@@ -1758,10 +1848,13 @@ FORMS['ops-save'] = function (form) {
     const cardKind = String(fd.get('kind') || '제휴카드');
     const used = cardKind === '중고폰';
     const method = String(fd.get('settleMethod') || '');
+    const modelName = String(fd.get('model') || '').trim();
+    const rawTitle = String(fd.get('title') || '').trim();
     const payload = {
       customerId: customerId,
       kind: cardKind,
-      title: String(fd.get('title') || '').trim(),
+      title: rawTitle || (used && modelName ? modelName + ' 매입' : ''),
+      model: used ? modelName : '',
       date: String(fd.get('date') || todayISO()),
       status: String(fd.get('status') || '미완료'),
       memo: String(fd.get('memo') || '').trim(),
@@ -1770,7 +1863,10 @@ FORMS['ops-save'] = function (form) {
       settleAmount: used ? amountNum(fd.get('settleAmount')) : 0
     };
     if (!payload.title) { toast('내용을 입력해 주세요.', 'error'); return; }
-    if (!used) payload.linkedActivationId = '';
+    if (!used) {
+      const linked = String(fd.get('linkedActivationId') || '');
+      payload.linkedActivationId = DB.activations.some(function (x) { return x.id === linked; }) ? linked : '';
+    }
     if (id) {
       const c = DB.cards.find(function (x) { return x.id === id; });
       if (!c) return;

@@ -6,7 +6,7 @@
    · 새 버전이 배포되면 CACHE_VERSION 을 올리세요. install 에서 skipWaiting,
      activate 에서 옛 캐시 삭제 + clients.claim 으로 옛 화면이 계속 뜨는 일을 막습니다.
    ============================================================================ */
-const CACHE_VERSION = 'customer-crm-v10';
+const CACHE_VERSION = 'customer-crm-v11';
 const CACHE_NAME = CACHE_VERSION;
 
 const APP_SHELL = [
@@ -17,6 +17,7 @@ const APP_SHELL = [
   './js/core.js',
   './js/points.js',
   './js/dashboard.js',
+  './js/skill.js',
   './js/customers.js',
   './js/calendar.js',
   './js/ops.js',
