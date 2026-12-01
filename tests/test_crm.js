@@ -1526,7 +1526,6 @@ check('중고폰 모델 선택 — 단가표 기종과 자주 쓰는 중고폰�
   var html = usedModelOptionsHtml('아이폰 14', 'used');
   ok(html.indexOf('data-action="used-model-pick"') !== -1, '고르는 버튼');
   ok(html.indexOf('data-field="used"') !== -1, '어느 칸인지 표시');
-  ok(usedModelDatalistHtml().indexOf('<datalist id="used-model-list">') !== -1, '직접 입력용 목록');
 });
 
 check('중고폰 모델 선택 — 개통 등록에서 고른 모델이 중고폰 목록에 연결된다', function () {

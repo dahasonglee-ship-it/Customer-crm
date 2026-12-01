@@ -645,7 +645,6 @@ function openOpsForm(kind, id, type) {
           '<span class="hint">연결한 개통 건의 ‘제휴카드+상조’ 실력지표 유치 1건으로 잡힙니다. 완료일이 그 달 말일을 넘으면 미유치입니다.</span></label>' +
       '</div>' +
       usedPhoneFieldsHtml(rec) +
-      usedModelDatalistHtml() +
       textareaField('메모', 'memo', rec ? rec.memo : '', { rows: 2, placeholder: '필요 서류·확인 사항' });
   }
 
@@ -688,7 +687,7 @@ function usedPhoneFieldsHtml(rec) {
     '<p class="section-label">중고폰 매입 · 매출 정산</p>' +
     '<div class="form-grid">' +
       '<label class="field"><span>중고폰 제품(모델)</span>' +
-        '<input type="text" name="model" value="' + esc(r.model || '') + '" data-model-input="card" list="used-model-list" autocomplete="off" placeholder="예) 아이폰 14 프로 256GB">' +
+        '<input type="text" name="model" value="' + esc(r.model || '') + '" data-model-input="card" autocomplete="off" placeholder="예) 아이폰 14 프로 256GB">' +
         usedModelSuggestHtml('card') +
         '<span class="hint">단가표 기종이나 자주 쓰는 중고폰에서 고르세요. 직접 입력도 됩니다.</span></label>' +
       '<label class="field"><span>매입단가 (원)</span>' +
@@ -962,7 +961,6 @@ function openActivationForm(rec, type, presetCustomerId) {
             field('판매자', 'seller', a.seller, { placeholder: '예) 김유진' }) +
           '</div>' +
           deviceDatalistHtml() +
-          usedModelDatalistHtml() +
           textareaField('메모', 'memo', a.memo, { rows: 2, placeholder: '사은품·약속 사항, 부가서비스 등' }) +
         '</div>' +
 
@@ -1061,7 +1059,7 @@ function openActivationForm(rec, type, presetCustomerId) {
               '<p class="section-label">중고폰 매입 · 매출 <span class="muted" style="font-weight:500">(차액은 세금 없음)</span></p>' +
               '<div class="form-grid three">' +
                 '<label class="field"><span>중고폰 제품(모델)</span>' +
-                  '<input type="text" name="usedPhoneModel" value="' + esc(a.usedPhoneModel || '') + '" data-live="act" data-model-input="used" list="used-model-list" autocomplete="off" placeholder="예) 아이폰 14 프로 256GB">' +
+                  '<input type="text" name="usedPhoneModel" value="' + esc(a.usedPhoneModel || '') + '" data-live="act" data-model-input="used" autocomplete="off" placeholder="예) 아이폰 14 프로 256GB">' +
                   usedModelSuggestHtml('used') +
                   '<span class="hint">단가표 기종·자주 쓰는 중고폰에서 고르거나 직접 입력하세요. 고객과 연결되어 [제휴카드·중고폰]에 자동 등록됩니다.</span></label>' +
                 moneyFieldLive('매입금액', 'usedPhoneBuy', a.usedPhoneBuy, { placeholder: '400,000' }) +

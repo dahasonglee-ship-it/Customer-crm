@@ -963,13 +963,6 @@ function usedPhoneModelList(query) {
 function usedModelSuggestHtml(field) {
   return '<div class="model-suggest" data-model-suggest="' + esc(field) + '" hidden></div>';
 }
-function usedModelDatalistHtml() {
-  const list = usedPhoneModelList('');
-  if (!list.length) return '';
-  return '<datalist id="used-model-list">' + list.map(function (o) {
-    return '<option value="' + esc(o.label) + '"></option>';
-  }).join('') + '</datalist>';
-}
 function usedModelOptionsHtml(query, field) {
   const list = usedPhoneModelList(query);
   if (!list.length) {
