@@ -1181,9 +1181,10 @@ function actAutoPolicies(form, force) {
   });
   if (!list.length) {
     form.dataset.policyAuto = 'filled';
+    const hint = otherMonthHint(v);
     setNote(monthLabel(App.polMonth || polMonth({})) + ' 단가표에 ' + esc(policyDeviceQuery(v) || '') +
       ' · ' + segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 의 기본 정책(MRA-03 · MRA-01 · MRA-00-01) 단가가 없습니다. ' +
-      otherMonthHint(v) + '단가표를 확인하거나 [정책·단가]에서 입력해 주세요.');
+      (hint || '단가표를 확인하거나 [정책·단가]에서 입력해 주세요.'));
     return [];
   }
   list.slice(0, POLICY_SLOTS).forEach(function (r) {
@@ -1424,7 +1425,8 @@ function actRecoHtml(v) {
   const list = recommendPolicies(month, v.segment, v.joinType, query);
   if (!list.length) {
     return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">' + monthLabel(month) + ' 단가표에 ' + esc(query) + ' · ' +
-      segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 조건의 정책 단가가 없습니다. ' + otherMonthHint(v) + '[정책·단가]에서 단가표를 확인해 주세요.</p>';
+      segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 조건의 정책 단가가 없습니다. ' +
+      (otherMonthHint(v) || '[정책·단가]에서 단가표를 확인해 주세요.') + '</p>';
   }
   return '<p class="section-label">조건에 맞는 정책 단가 <span class="badge info">' + list.length + '</span></p>' +
     list.map(function (r) {
