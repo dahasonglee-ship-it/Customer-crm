@@ -1542,3 +1542,139 @@ check('중고폰 모델 선택 — 개통 등록에서 고른 모델이 중고�
   eq(card.buyPrice, 400000, '매입단가');
   eq(card.settleAmount, 500000, '수납·송금');
 });
+
+/* ==========================================================================
+   12. 리베이트가 안 가져와지던 문제 (v12)
+   · 모델명 없이 단말기 이름만 적어도(갤럭시 S26 · 아이폰 17 프로) 단가표를 찾는다.
+   · 이 달 단가표에 없으면 지난달 단가를 안내한다.
+   ========================================================================== */
+check('단가표 조회는 모델명이 비면 단말기 이름으로 찾는다', function () {
+  eq(policyDeviceQuery({ device: '갤럭시 S26', model: '' }), '갤럭시 S26');
+  eq(policyDeviceQuery({ device: '갤럭시 S26 (SM-S942N)', model: 'SM-S942N' }), 'SM-S942N');
+  eq(policyDeviceQuery({ device: '갤럭시 S26', model: '' }), '갤럭서 S26'.replace('갤럭서', '갤럭시'), '이름 그대로');
+  eq(policyDeviceQuery({ device: '', model: '' }), '');
+  eq(policyDeviceQuery({}), '');
+});
+
+check('모델명 없이 이름만 적어도 12월 기본 정책 단가가 나온다', function () {
+  DB = seedData();
+  App.polMonth = '2026-12';
+  var v = { device: '갤럭시 S26', model: '', segment: '90K', joinType: '010', supportType: '공시지원금' };
+  var list = autoPolicyCandidates(v.segment, v.joinType, policyDeviceQuery(v), v.supportType);
+  ok(list.length >= 1, '기본 정책이 있어야 합니다');
+  eq(list[0].policy.code, 'MRA-01');
+  eq(list[0].amount, 40000, '갤럭시 S26 12월 90K 010');
+});
+
+check('직접 입력한 한글 이름도 단가표의 영문·묶음 표기를 찾는다', function () {
+  DB = seedData();
+  App.polMonth = '2026-12';
+  var cases = [
+    ['아이폰 17 프로', '90K', 40000],
+    ['아이폰 18 프로', '90K', 40000],
+    ['아이폰 듀오', '61K', 20000],
+    ['갤럭시 점프5', '61K', 120000],
+    ['갤럭시 S25 울트라', '61K', 20000],
+    ['갤럭시 Z 플립8', '90K', 70000]
+  ];
+  cases.forEach(function (c) {
+    var list = autoPolicyCandidates(c[1], '010', c[0], '공시지원금');
+    ok(list.length >= 1, c[0] + ' ' + c[1] + ' 단가를 찾아야 합니다');
+    eq(list[0].amount, c[2], c[0] + ' ' + c[1]);
+  });
+});
+
+check('이름이 비슷한 다른 기기를 잘못 잡지 않는다', function () {
+  DB = seedData();
+  App.polMonth = '2026-12';
+  var s25 = unitRowFor('2026-12', 'MRA-01', '90K', '갤럭시 S25');
+  ok(s25, '갤럭시 S25 는 묶음 행(S25 Plus·Ultra)을 씁니다');
+  eq(s25.model, 'SM-S931(6,8)NK');
+  var fe = unitRowFor('2026-12', 'MRA-01', '90K', '갤럭시 S25 FE');
+  eq(fe.model, 'SM-S731NK', 'S25 FE 는 자기 행을 씁니다');
+  var s26fe = unitRowFor('2026-12', 'MRA-01', '90K', '갤럭시 S26 FE');
+  eq(s26fe.model, 'SM-S741NK', 'S26 FE 는 S26 묶음 행에 끌려가지 않습니다');
+  var none = autoPolicyCandidates('90K', '010', '갤럭시 A16', '공시지원금');
+  eq(none.length, 0, '12월 표에 없는 기기는 빈 목록');
+});
+
+check('이 달 단가표에 없으면 지난달 단가를 안내한다', function () {
+  DB = seedData();
+  App.polMonth = '2026-12';
+  var hint = otherMonthHint({ device: '아이폰 16e', model: '', segment: '90K', joinType: '010', supportType: '공시지원금' });
+  ok(hint.indexOf('2026년 11월') !== -1, '지난달을 알려야 합니다: ' + hint);
+  eq(otherMonthHint({ device: '없는기종 XYZ', model: '', segment: '90K', joinType: '010' }), '',
+    '어느 달에도 없으면 안내하지 않습니다');
+  eq(otherMonthHint({ device: '', model: '', segment: '90K', joinType: '010' }), '',
+    '기기 이름이 없으면 안내하지 않습니다');
+});
+
+/* 개통 등록 폼을 흉내 내어 [금액·정책] 자동 적용이 실제로 리베를 채우는지 봅니다. */
+function fakeActivationForm(values) {
+  var selects = [];
+  var inputs = {};
+  for (var i = 0; i < 8; i += 1) {
+    (function (idx) {
+      var sel = { name: 'policy' + idx, dataset: {} };
+      Object.defineProperty(sel, 'value', {
+        get: function () { return values['policy' + idx] || ''; },
+        set: function (v) { values['policy' + idx] = v; }
+      });
+      selects.push(sel);
+      var inp = { name: 'rebate' + idx, dataset: {} };
+      Object.defineProperty(inp, 'value', {
+        get: function () { return values['rebate' + idx] || ''; },
+        set: function (v) { values['rebate' + idx] = v; }
+      });
+      inputs['rebate' + idx] = inp;
+    })(i);
+  }
+  return {
+    dataset: {},
+    querySelectorAll: function (s) { return String(s).indexOf('select') === 0 ? selects : []; },
+    querySelector: function (s) {
+      var m = String(s).match(/\[name="(rebate\d+)"\]/);
+      return m ? inputs[m[1]] : null;
+    }
+  };
+}
+
+check('[금액·정책] 자동 적용 — 모델명 없이 이름만 적어도 리베가 채워진다', function () {
+  DB = seedData();
+  App.polMonth = '2026-12';
+  var values = {
+    customerId: 'c1', device: '갤럭시 S26', model: '', petname: '갤럭시 S26',
+    plan: '초이스90', segment: '90K', joinType: '010', supportType: '공시지원금',
+    deviceKind: '단말', planKeep: '유지', date: '2026-12-03', listPrice: '', commonSupport: '',
+    extraSupport: '', customerPay: '', storeExtraInstallment: '', usimFee: '', payKind: '없음', payAmount: ''
+  };
+  var i;
+  for (i = 0; i < 8; i += 1) { values['policy' + i] = ''; values['rebate' + i] = ''; }
+  var savedFD = globalThis.FormData;
+  var savedGet = document.getElementById;
+  globalThis.FormData = function () {
+    this.get = function (k) { return Object.prototype.hasOwnProperty.call(values, k) ? values[k] : null; };
+    this.getAll = function (k) { return values[k] == null ? [] : [values[k]]; };
+  };
+  var noteEl = { innerHTML: '' };
+  document.getElementById = function (id) { return id === 'act-auto-note' ? noteEl : null; };
+  try {
+    var form = fakeActivationForm(values);
+    var list = actAutoPolicies(form, false);
+    ok(list && list.length >= 1, '기본 정책을 찾아야 합니다');
+    eq(values.policy0, 'MRA-01', '정책 칸');
+    eq(values.rebate0, '40000', '갤럭시 S26 12월 90K 010 리베');
+    eq(form.dataset.policyAuto, 'filled');
+    ok(noteEl.innerHTML.indexOf('MRA-01') !== -1, '안내 문구: ' + noteEl.innerHTML);
+    ok(noteEl.innerHTML.indexOf('단가가 없습니다') === -1, '없다는 안내가 나오면 안 됩니다');
+  } finally {
+    globalThis.FormData = savedFD;
+    document.getElementById = savedGet;
+  }
+});
+
+check('정책 자동 적용 버튼 조건 — 이름만 있어도 기기·구간을 입력한 것으로 본다', function () {
+  eq(policyDeviceQuery({ device: '갤럭시 S26', model: '' }), '갤럭시 S26');
+  ok(!!policyDeviceQuery({ device: '갤럭시 S26', model: '' }), '기기 이름이 있으면 통과');
+  ok(!policyDeviceQuery({ device: '', model: '' }), '둘 다 비면 막는다');
+});

@@ -93,8 +93,8 @@ def html_checks(root: pathlib.Path) -> list:
     check("index.html 이 js/skill.js 를 불러온다",
           'src="js/skill.js"' in html, "script 태그가 없습니다")
     sw = (root / "sw.js").read_text(encoding="utf-8")
-    check("sw.js 캐시 버전이 customer-crm-v11 이다",
-          "customer-crm-v11" in sw, "CACHE_VERSION 확인")
+    check("sw.js 캐시 버전이 customer-crm-v12 이다",
+          "customer-crm-v12" in sw, "CACHE_VERSION 확인")
     check("sw.js 가 js/skill.js 를 캐시 목록에 넣었다",
           "./js/skill.js" in sw, "APP_SHELL 확인")
     gs = (root / "apps-script" / "Code.gs").read_text(encoding="utf-8")

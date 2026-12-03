@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 11;
+const APP_VERSION = 12;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -720,10 +720,22 @@ function unitRowsOf(month, code, segment) {
  * 못 찾습니다. 그래서 ① 같은 글자 ② 같은 펫네임 ③ 기본 코드 + 변형문자
  * 순서로 점수를 매겨 가장 잘 맞는 행을 고릅니다.
  */
+const DEVICE_WORD_ALIAS = [
+  ['아이폰', 'IPHONE'], ['갤럭시', 'GALAXY'], ['프로맥스', 'PROMAX'], ['프로', 'PRO'],
+  ['맥스', 'MAX'], ['플러스', 'PLUS'], ['울트라', 'ULTRA'], ['에어', 'AIR'],
+  ['플립', 'FLIP'], ['폴드', 'FOLD'], ['엣지', 'EDGE'], ['노트', 'NOTE'],
+  ['미니', 'MINI'], ['점프', 'JUMP'], ['듀오', 'DUO']
+];
+/* 이름 뒤에 붙어도 같은 기기로 보는 변형 표기 (같은 단가 행이 여러 모델을 묶은 경우) */
+const DEVICE_VARIANT_WORDS = /^(PRO|PROMAX|ULTRA|PLUS|MAX|EDGE|5G)+$/;
 function modelKey(v) {
-  return String(v == null ? '' : v).toUpperCase()
+  let k = String(v == null ? '' : v).toUpperCase()
     .replace(/[\s\u00a0]/g, '')
     .replace(/（/g, '(').replace(/）/g, ')');
+  // 직접 입력한 한글 이름과 단가표의 영문 이름을 같은 글자로 맞춥니다.
+  // (아이폰 17 프로 ↔ iPhone 17(Pro,Max)(NEW), 갤럭시 점프5 ↔ 갤럭시 Jump 5)
+  DEVICE_WORD_ALIAS.forEach(function (pair) { k = k.split(pair[0]).join(pair[1]); });
+  return k;
 }
 /* 그룹 표기(SM-S942(7,8)NK(NEW)) → 기본 코드(SM-S942) + 변형문자(NK) */
 function modelParts(v) {
@@ -756,6 +768,13 @@ function modelMatchScore(deviceModel, devicePetname, row) {
     const df = dp.replace(/\([^)]*\)/g, '');
     const rf = rp.replace(/\([^)]*\)/g, '');
     if (df && rf && df === rf) return 90;
+    // '아이폰 17 프로' ↔ iPhone 17(Pro,Max)(NEW) — 뒤에 붙은 변형 표기만 다를 때
+    if (df && rf && df !== rf && Math.min(df.length, rf.length) >= 6) {
+      const long = df.length > rf.length ? df : rf;
+      const short = long === df ? rf : df;
+      const rest = long.indexOf(short) === 0 ? long.slice(short.length).replace(/[^A-Z0-9]/g, '') : '';
+      if (rest && DEVICE_VARIANT_WORDS.test(rest)) return 88;
+    }
   }
   if (!dm || !rm) return 0;
   const d = modelParts(dm);

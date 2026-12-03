@@ -1170,7 +1170,7 @@ function actAutoPolicies(form, force) {
     setNote('<span class="badge info no-dot">직접 수정</span> 정책·리베를 직접 고친 상태입니다. [정책 자동 적용]을 누르면 기본값으로 다시 채웁니다.');
     return null;
   }
-  const list = autoPolicyCandidates(v.segment, v.joinType, v.model, v.supportType);
+  const list = autoPolicyCandidates(v.segment, v.joinType, policyDeviceQuery(v), v.supportType);
   const selects = Array.prototype.slice.call(form.querySelectorAll('select[name^="policy"]'));
   // 앞서 자동으로 넣었던 슬롯만 비우고(사용자가 넣은 다른 정책은 유지) 다시 채웁니다.
   selects.forEach(function (sel) {
@@ -1181,8 +1181,9 @@ function actAutoPolicies(form, force) {
   });
   if (!list.length) {
     form.dataset.policyAuto = 'filled';
-    setNote(monthLabel(App.polMonth || polMonth({})) + ' 단가표에 ' + esc(v.model || v.device || '') +
-      ' · ' + segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 의 기본 정책(MRA-03 · MRA-01 · MRA-00-01) 단가가 없습니다. 단가표를 확인하거나 [정책·단가]에서 입력해 주세요.');
+    setNote(monthLabel(App.polMonth || polMonth({})) + ' 단가표에 ' + esc(policyDeviceQuery(v) || '') +
+      ' · ' + segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 의 기본 정책(MRA-03 · MRA-01 · MRA-00-01) 단가가 없습니다. ' +
+      otherMonthHint(v) + '단가표를 확인하거나 [정책·단가]에서 입력해 주세요.');
     return [];
   }
   list.slice(0, POLICY_SLOTS).forEach(function (r) {
@@ -1197,6 +1198,27 @@ function actAutoPolicies(form, force) {
     return esc(r.policy.code) + ' ' + Number(r.amount).toLocaleString('ko-KR') + '원';
   }).join(' + ') + ' <span class="muted">(' + segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' · ' + esc(v.supportType) + ')</span> — 필요 없는 정책은 빼거나 금액을 고치세요.');
   return list;
+}
+
+/* 이 달 단가표에 조건에 맞는 단가가 없을 때, 다른 달(지난달)에 있으면 알려 줍니다.
+   매달 정책표가 새로 나오므로 12월에 11월 단가만 있는 경우가 흔합니다. */
+function otherMonthHint(v) {
+  const month = App.polMonth || polMonth({});
+  const query = policyDeviceQuery(v);
+  if (!query || !v.segment) return '';
+  const months = (DB.unitPrices || []).map(function (r) { return r.month; })
+    .filter(function (m, i, arr) { return m && m !== month && arr.indexOf(m) === i; })
+    .sort().reverse();
+  for (let i = 0; i < months.length; i += 1) {
+    const hit = recommendPolicies(months[i], v.segment, v.joinType, query)
+      .filter(function (r) { return AUTO_POLICY_CODES.indexOf(r.policy.code) !== -1 && amountNum(r.amount) > 0; });
+    if (hit.length) {
+      return monthLabel(months[i]) + ' 단가표에는 ' + hit.map(function (r) {
+        return r.policy.code + ' ' + Number(r.amount).toLocaleString('ko-KR') + '원';
+      }).join(' · ') + ' 이 있습니다. [정책·단가]에서 [이전 달 복사]로 옮길 수 있어요. ';
+    }
+  }
+  return '';
 }
 
 /* 지원금 유형이 바뀌면 사용자가 직접 고르지 않은 기준일을 자동으로 맞춥니다. */
@@ -1216,6 +1238,15 @@ function actBasisAuto(form, force) {
 function actScoreNum(v) {
   const n = Number(String(v == null ? '' : v).replace(/[^\d.\-]/g, ''));
   return isFinite(n) ? Math.round(n * 10) / 10 : 0;
+}
+
+/* 단가표를 찾을 때 쓰는 기기 이름.
+   모델명(SM-S931N)이 비어 있어도 단말기 칸에 적은 이름(갤럭시 S26)으로 찾습니다.
+   모델명 없이 이름만 적으면 예전에는 단가표를 아예 뒤지지 않아 리베가 비었습니다. */
+function policyDeviceQuery(v) {
+  const model = String((v && v.model) || '').trim();
+  if (model) return model;
+  return String((v && v.device) || '').trim();
 }
 
 function actFormValues(form) {
@@ -1384,20 +1415,21 @@ function actRecoHtml(v) {
   if (!v.segment) {
     return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">요금제(예: 베이직 30GB)나 요금제 구간을 먼저 골라 주세요.</p>';
   }
-  if (!v.model) {
-    return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">단말기를 고르거나 모델명(SM-S931N 등)을 입력하면 ' +
+  const query = policyDeviceQuery(v);
+  if (!query) {
+    return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">단말기를 고르거나 이름(갤럭시 S26 · SM-S931N 등)을 입력하면 ' +
       segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 조건의 정책 단가가 나옵니다.</p>';
   }
   const month = App.polMonth || polMonth({});
-  const list = recommendPolicies(month, v.segment, v.joinType, v.model);
+  const list = recommendPolicies(month, v.segment, v.joinType, query);
   if (!list.length) {
-    return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">' + monthLabel(month) + ' 단가표에 ' + esc(v.model) + ' · ' +
-      segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 조건의 정책 단가가 없습니다. [정책·단가]에서 단가표를 확인해 주세요.</p>';
+    return '<p class="section-label">조건에 맞는 정책 단가</p><p class="reco-hint">' + monthLabel(month) + ' 단가표에 ' + esc(query) + ' · ' +
+      segmentLabel(v.segment) + ' · ' + esc(v.joinType) + ' 조건의 정책 단가가 없습니다. ' + otherMonthHint(v) + '[정책·단가]에서 단가표를 확인해 주세요.</p>';
   }
   return '<p class="section-label">조건에 맞는 정책 단가 <span class="badge info">' + list.length + '</span></p>' +
     list.map(function (r) {
       const segments = SEGMENT_KEYS.map(function (k) {
-        const row = unitRowFor(month, r.policy.code, k, v.model);
+        const row = unitRowFor(month, r.policy.code, k, query);
         const val = row ? unitValue(row, v.joinType) : null;
         return '<tr' + (k === v.segment ? ' class="on"' : '') + '><td>' + segmentLabel(k) + '</td><td class="num">' +
           (val == null ? '—' : val.toLocaleString('ko-KR')) + '</td></tr>';
@@ -1440,8 +1472,8 @@ ACTIONS['act-fill-all'] = function (el) {
   const form = el.closest('form[data-form="ops-save"]');
   if (!form) return;
   const v = actFormValues(form);
-  if (!v.segment || !v.model) { toast('단말기와 요금제 구간을 먼저 입력해 주세요.', 'error'); return; }
-  const list = autoPolicyCandidates(v.segment, v.joinType, v.model, v.supportType);
+  if (!v.segment || !policyDeviceQuery(v)) { toast('단말기와 요금제 구간을 먼저 입력해 주세요.', 'error'); return; }
+  const list = autoPolicyCandidates(v.segment, v.joinType, policyDeviceQuery(v), v.supportType);
   form.querySelectorAll('input[name^="rebate"]').forEach(function (inp) { inp.value = ''; });
   form.querySelectorAll('select[name^="policy"]').forEach(function (sel) { sel.value = ''; });
   form.dataset.policyAuto = '';
@@ -1472,7 +1504,7 @@ ACTIONS['act-tab'] = function (el) {
   });
   if (tab === 'money') {
     const v = actFormValues(form);
-    if (v.segment && v.model && form.dataset.policyAuto !== 'manual') actAutoPolicies(form, false);
+    if (v.segment && policyDeviceQuery(v) && form.dataset.policyAuto !== 'manual') actAutoPolicies(form, false);
     actRefresh(form, true);
   } else if (tab === 'plan') {
     actBasisAuto(form, false);
@@ -1629,8 +1661,8 @@ LIVES['act'] = function (el) {
       const idx = name.replace('policy', '');
       const reb = form.querySelector('input[name="rebate' + idx + '"]');
       const v = actFormValues(form);
-      if (reb && !amountNum(reb.value) && v.model && v.segment) {
-        const row = unitRowFor(App.polMonth || polMonth({}), el.value, v.segment, v.model);
+      if (reb && !amountNum(reb.value) && policyDeviceQuery(v) && v.segment) {
+        const row = unitRowFor(App.polMonth || polMonth({}), el.value, v.segment, policyDeviceQuery(v));
         if (row) reb.value = String(unitValue(row, v.joinType));
       }
     }
