@@ -88,8 +88,12 @@ function renderPolicies(params) {
 
     (demoN
       ? '<div class="inline-warning" style="margin-bottom:14px">🧪 <b>기본 정책·단가가 들어 있습니다.</b> ' + demoN +
-        '개 정책(MRA-03 소매 활력 등)과 2026-11·2026-12 단가표를 기본으로 넣어 두었습니다. 실제 단가표로 고쳐 쓰시고, 필요 없으면 [기본 정책·단가 비우기]를 누르세요. ' +
-        '<button class="btn ghost small" data-action="pol-clear-demo" style="margin-left:8px">기본 정책·단가 비우기</button></div>'
+        '개 정책(MRA-03 소매 활력 등)과 2026-11·2026-12 단가표를 기본으로 넣어 두었습니다. 실제 단가표로 고쳐 쓰시고, ' +
+        (isAdmin()
+          ? '필요 없으면 [기본 정책·단가 비우기]를 누르세요. ' +
+            '<button class="btn ghost small" data-action="pol-clear-demo" style="margin-left:8px">기본 정책·단가 비우기</button>'
+          : '필요 없는 기본 정책·단가는 관리자만 비울 수 있습니다.') +
+        '</div>'
       : '') +
 
     '<div class="stat-grid stat-grid-4">' +
@@ -171,7 +175,7 @@ function policyTableHtml() {
         '<button class="icon-mini" data-action="pol-move" data-id="' + esc(p.id) + '" data-delta="-1" title="위로"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
         '<button class="icon-mini" data-action="pol-move" data-id="' + esc(p.id) + '" data-delta="1" title="아래로"' + (i === list.length - 1 ? ' disabled' : '') + '>↓</button>' +
         '<button class="btn ghost small" data-action="pol-edit" data-id="' + esc(p.id) + '">수정</button>' +
-        '<button class="btn ghost small" data-action="pol-del" data-id="' + esc(p.id) + '">삭제</button>' +
+        (isAdmin() ? '<button class="btn ghost small" data-action="pol-del" data-id="' + esc(p.id) + '">삭제</button>' : '') +
       '</div></td>' +
     '</tr>';
   }).join('');
@@ -215,7 +219,7 @@ function unitTableHtml() {
       '<td class="row-actions-cell" data-label=""><div class="row-actions">' +
         '<button class="icon-mini" data-action="pol-row-move" data-id="' + esc(r.id) + '" data-delta="-1" title="위로">↑</button>' +
         '<button class="icon-mini" data-action="pol-row-move" data-id="' + esc(r.id) + '" data-delta="1" title="아래로">↓</button>' +
-        '<button class="icon-mini" data-action="pol-row-del" data-id="' + esc(r.id) + '" title="삭제">' + iconTrash() + '</button>' +
+        (isAdmin() ? '<button class="icon-mini" data-action="pol-row-del" data-id="' + esc(r.id) + '" title="삭제">' + iconTrash() + '</button>' : '') +
       '</div></td>' +
     '</tr>';
   }).join('');
@@ -440,6 +444,7 @@ FORMS['pol-save'] = function (form) {
 };
 
 ACTIONS['pol-del'] = function (el) {
+  if (!adminOnly('정책 삭제')) return;
   const id = el.dataset.id;
   const p = (DB.policies || []).find(function (x) { return x.id === id; });
   if (!p) return;
@@ -501,6 +506,7 @@ ACTIONS['pol-add-row'] = function (el) {
 };
 
 ACTIONS['pol-row-del'] = function (el) {
+  if (!adminOnly('단가 행 삭제')) return;
   const id = el.dataset.id;
   DB.unitPrices = DB.unitPrices.filter(function (r) { return r.id !== id; });
   persist(true);
@@ -613,6 +619,7 @@ FORMS['pol-tsv'] = function (form) {
 };
 
 ACTIONS['pol-clear-demo'] = function () {
+  if (!adminOnly('기본 정책·단가 비우기')) return;
   if (!confirmDo('기본으로 넣어 둔 정책과 단가를 모두 지울까요?\n직접 입력한 정책·단가는 그대로 남습니다.')) return;
   DB.policies = (DB.policies || []).filter(function (p) { return p.demo !== true; });
   DB.unitPrices = (DB.unitPrices || []).filter(function (r) { return r.demo !== true; });

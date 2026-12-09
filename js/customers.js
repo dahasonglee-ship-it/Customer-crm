@@ -365,6 +365,11 @@ function openCustomerForm(id, prefillName) {
 function openCustomerDetail(id) {
   const c = customerById(id);
   if (!c) return;
+  openModal(customerDetailHtml(c), { wide: true });
+}
+
+function customerDetailHtml(c) {
+  if (!c) return '';
   const snap = customerSnapshot(c);
   const device = snap.lastDevice;
 
@@ -427,13 +432,12 @@ function openCustomerDetail(id) {
       '<div class="detail-section"><h4>메모</h4><p class="muted-text">' + (c.address ? '주소: ' + esc(c.address) + ' · ' : '') + (c.birth ? '생년월일: ' + fmtDate(c.birth) : '') + '</p></div>' +
     '</div>' +
     '<div class="modal-foot">' +
-      '<button class="btn danger left" data-action="customer-delete" data-id="' + c.id + '">삭제</button>' +
+      (isAdmin() ? '<button class="btn danger left" data-action="customer-delete" data-id="' + c.id + '">삭제</button>' : '') +
       '<button class="btn" data-action="reservation-add" data-customer="' + c.id + '">방문 예약</button>' +
       '<button class="btn" data-action="consult-add" data-customer="' + c.id + '">상담 기록</button>' +
       '<button class="btn primary" data-action="customer-edit" data-id="' + c.id + '">정보 수정</button>' +
     '</div>';
-
-  openModal(html, { wide: true });
+  return html;
 }
 
 /* ------------------------------- 액션/폼 ------------------------------- */
@@ -546,6 +550,7 @@ ACTIONS['customer-archive'] = function (el) {
   toast(c.name + ' 고객을 보관 처리했습니다.', 'ok');
 };
 ACTIONS['customer-delete'] = function (el) {
+  if (!adminOnly('고객 삭제')) return;
   const c = customerById(el.dataset.id);
   if (!c) return;
   if (!confirmDo('[' + c.name + '] 고객을 완전히 삭제할까요?\n개통·상담·예약 등 연결된 기록도 함께 삭제되며 되돌릴 수 없습니다.')) return;

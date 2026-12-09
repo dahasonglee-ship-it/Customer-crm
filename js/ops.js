@@ -363,7 +363,7 @@ function opsRows() {
         '<td data-label="상태">' + statusSelect('activation', a.id, a.status || '개통완료', ['진행중', '개통완료']) + '</td>' +
         '<td class="row-actions-cell" data-label=""><div class="row-actions">' +
           '<button class="icon-mini" data-action="ops-edit" data-kind="activation" data-id="' + a.id + '" title="수정">' + iconEdit() + '</button>' +
-          '<button class="icon-mini" data-action="ops-delete" data-kind="activation" data-id="' + a.id + '" title="삭제">' + iconTrash() + '</button>' +
+          (isAdmin() ? '<button class="icon-mini" data-action="ops-delete" data-kind="activation" data-id="' + a.id + '" title="삭제">' + iconTrash() + '</button>' : '') +
         '</div></td>' +
       '</tr>';
     }).join('');
@@ -394,7 +394,7 @@ function opsRows() {
         '<td data-label="상태">' + statusSelect('change', x.id, x.status, ['대기', '완료']) + '</td>' +
         '<td class="row-actions-cell" data-label=""><div class="row-actions">' +
           '<button class="icon-mini" data-action="ops-edit" data-kind="change" data-id="' + x.id + '" title="수정">' + iconEdit() + '</button>' +
-          '<button class="icon-mini" data-action="ops-delete" data-kind="change" data-id="' + x.id + '" title="삭제">' + iconTrash() + '</button>' +
+          (isAdmin() ? '<button class="icon-mini" data-action="ops-delete" data-kind="change" data-id="' + x.id + '" title="삭제">' + iconTrash() + '</button>' : '') +
         '</div></td>' +
       '</tr>';
     }).join('');
@@ -422,7 +422,7 @@ function opsRows() {
         '<td data-label="상태">' + statusSelect('accessory', a.id, a.status, ACC_STATUSES) + '</td>' +
         '<td class="row-actions-cell" data-label=""><div class="row-actions">' +
           '<button class="icon-mini" data-action="ops-edit" data-kind="accessory" data-id="' + a.id + '" title="수정">' + iconEdit() + '</button>' +
-          '<button class="icon-mini" data-action="ops-delete" data-kind="accessory" data-id="' + a.id + '" title="삭제">' + iconTrash() + '</button>' +
+          (isAdmin() ? '<button class="icon-mini" data-action="ops-delete" data-kind="accessory" data-id="' + a.id + '" title="삭제">' + iconTrash() + '</button>' : '') +
         '</div></td>' +
       '</tr>';
     }).join('');
@@ -456,7 +456,7 @@ function opsRows() {
       '<td data-label="상태">' + statusSelect('card', c.id, c.status, ['미완료', '완료']) + '</td>' +
       '<td class="row-actions-cell" data-label=""><div class="row-actions">' +
         '<button class="icon-mini" data-action="ops-edit" data-kind="card" data-id="' + c.id + '" title="수정">' + iconEdit() + '</button>' +
-        '<button class="icon-mini" data-action="ops-delete" data-kind="card" data-id="' + c.id + '" title="삭제">' + iconTrash() + '</button>' +
+        (isAdmin() ? '<button class="icon-mini" data-action="ops-delete" data-kind="card" data-id="' + c.id + '" title="삭제">' + iconTrash() + '</button>' : '') +
       '</div></td>' +
     '</tr>';
   }).join('');
@@ -1069,7 +1069,7 @@ function openActivationForm(rec, type, presetCustomerId) {
               '<p class="section-label">정책 · 리베 <span class="muted" style="font-weight:500">(한 건에 정책 8장까지)</span></p>' +
               '<div class="slot-tools">' +
                 '<button type="button" class="btn small primary" data-action="act-fill-all">정책 자동 적용 (MRA-03 · MRA-01 · MRA-00-01)</button>' +
-                '<button type="button" class="btn ghost small" data-action="act-clear-slots">정책·리베 비우기</button>' +
+                (isAdmin() ? '<button type="button" class="btn ghost small" data-action="act-clear-slots">정책·리베 비우기</button>' : '') +
               '</div>' +
               '<p class="muted-text" id="act-auto-note">단말기 · 요금제 구간 · 가입유형 · 지원금 유형을 고르면 조건에 맞는 정책 단가가 기본으로 들어갑니다. 넣은 뒤에는 자유롭게 고치거나 지울 수 있습니다.</p>' +
               policySlotHtml(codes, rebates) +
@@ -1486,6 +1486,7 @@ ACTIONS['act-fill-all'] = function (el) {
   else toast('이 모델·구간에 맞는 기본 정책 단가가 없습니다. 단가표를 확인해 주세요.', 'error');
 };
 ACTIONS['act-clear-slots'] = function (el) {
+  if (!adminOnly('정책·리베 비우기')) return;
   const form = el.closest('form[data-form="ops-save"]');
   if (!form) return;
   form.querySelectorAll('input[name^="rebate"]').forEach(function (inp) { inp.value = ''; delete inp.dataset.auto; });
@@ -1690,6 +1691,7 @@ ACTIONS['ops-edit'] = function (el) {
   openOpsForm(kind, el.dataset.id, type);
 };
 ACTIONS['ops-delete'] = function (el) {
+  if (!adminOnly('업무 항목 삭제')) return;
   const kind = el.dataset.kind;
   const id = el.dataset.id;
   const store = kind === 'activation' ? DB.activations : kind === 'change' ? DB.changes : kind === 'accessory' ? DB.accessories : DB.cards;

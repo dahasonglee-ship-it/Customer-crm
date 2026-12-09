@@ -80,6 +80,13 @@
         <span>고객관리에서 이름이나 번호 뒷자리만 입력하면 성향과 진행 중인 업무가 바로 뜹니다.</span>
       </div>
       <p class="sidebar-note">공용 자료를 켜면 직원 모두가 같은 구글 시트 자료를 함께 봅니다.</p>
+      <div class="sidebar-session" data-auth-only hidden>
+        <div class="ss-row">
+          <span class="role-badge staff" data-role-badge>비관리자</span>
+          <span class="ss-note" id="session-note">로그인 상태</span>
+        </div>
+        <button type="button" class="ss-logout" data-action="auth-logout">로그아웃</button>
+      </div>
     </div>
   </aside>
 
@@ -99,6 +106,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 3v6h-6"></path></svg>
         </button>
         <span class="save-indicator" id="save-indicator">자동 저장 켜짐</span>
+        <span class="role-badge staff" data-role-badge data-auth-only hidden>비관리자</span>
+        <button class="icon-btn" data-action="auth-logout" data-auth-only hidden aria-label="로그아웃" title="로그아웃">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 17l5-5-5-5"></path><path d="M20 12H9"></path><path d="M12 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6"></path></svg>
+        </button>
         <a class="sheet-indicator" id="sheet-indicator" href="#/data" hidden></a>
         <a class="icon-btn" href="#/data" aria-label="백업·설정">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
@@ -166,10 +177,34 @@
   </nav>
 </div>
 
+<div id="auth-gate" class="auth-gate" hidden>
+  <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="auth-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 10h16v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"></path>
+        <path d="M3 10l2-6h14l2 6"></path>
+        <path d="M9.5 20v-5h5v5"></path>
+      </svg>
+    </div>
+    <h1 id="auth-title">매장 CRM</h1>
+    <p class="auth-sub">고객·업무 관리 · 비밀번호를 입력해 주세요</p>
+    <form id="auth-form" autocomplete="off" novalidate>
+      <label class="auth-field">
+        <span>비밀번호</span>
+        <input type="password" id="auth-password" name="password" autocomplete="current-password" inputmode="text" placeholder="비밀번호" aria-label="비밀번호">
+      </label>
+      <p class="auth-error" id="auth-error" role="alert" hidden></p>
+      <button type="submit" class="auth-submit" id="auth-submit">로그인</button>
+    </form>
+    <p class="auth-note">관리자·비관리자 비밀번호는 매장 관리자에게 받으세요.<br>비관리자는 등록·수정만 하고, 삭제는 관리자만 할 수 있습니다.</p>
+  </div>
+</div>
+
 <dialog id="modal" class="modal" aria-label="상세요청"></dialog>
 <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 <input type="file" id="json-import" accept="application/json,.json" hidden>
 
+<script src="js/auth.js"></script>
 <script src="js/core.js"></script>
 <script src="js/points.js"></script>
 <script src="js/dashboard.js"></script>

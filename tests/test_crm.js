@@ -1678,3 +1678,259 @@ check('정책 자동 적용 버튼 조건 — 이름만 있어도 기기·구간
   ok(!!policyDeviceQuery({ device: '갤럭시 S26', model: '' }), '기기 이름이 있으면 통과');
   ok(!policyDeviceQuery({ device: '', model: '' }), '둘 다 비면 막는다');
 });
+
+/* ========================================================================
+   v13. 관리자 / 비관리자 로그인 · 권한 분리
+   ======================================================================== */
+
+check('SHA-256 (순수 JS 폴백) 이 표준 값과 같다', function () {
+  eq(sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', '빈 문자열');
+  eq(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 'abc');
+  eq(sha256Hex('한글'), 'bd87f9bb68b67d2fa1cb82b6751820e946d5b1316d25d5fd96512fb4be44a2a8', '한글(UTF-8)');
+});
+
+check('관리자 비밀번호로는 관리자 역할', function () {
+  eq(authRoleForPassword('jc00053!!!'), 'admin');
+});
+check('비관리자 비밀번호로는 비관리자 역할', function () {
+  eq(authRoleForPassword('91292001'), 'staff');
+});
+check('틀린 비밀번호·빈 값은 로그인 실패', function () {
+  eq(authRoleForPassword('91292000'), '', '한 글자 다름');
+  eq(authRoleForPassword('jc00053!!'), '', '느낌표 부족');
+  eq(authRoleForPassword('JC00053!!!'), '', '대문자');
+  eq(authRoleForPassword(''), '', '빈 값');
+  eq(authRoleForPassword(null), '', 'null');
+});
+
+check('로그인하면 저장되고 앱을 다시 열어도 유지된다', function () {
+  Auth.logout();
+  ok(!Auth.isLoggedIn(), '처음에는 로그아웃 상태');
+  eq(isAdmin(), false);
+
+  eq(Auth.login('91292001'), 'staff');
+  ok(Auth.isLoggedIn());
+  eq(Auth.role(), 'staff');
+  eq(Auth.label(), '비관리자');
+  eq(isAdmin(), false);
+  ok(String(localStorage.getItem(AUTH_SESSION_KEY)).indexOf('staff') !== -1, '역할 저장');
+
+  // 앱을 다시 연 것처럼 저장소에서 다시 읽습니다.
+  Auth.session = null;
+  Auth.loaded = false;
+  ok(Auth.isLoggedIn(), '저장된 세션 복원');
+  eq(Auth.role(), 'staff');
+});
+
+check('로그아웃하면 세션이 지워진다', function () {
+  Auth.logout();
+  ok(!Auth.isLoggedIn());
+  eq(localStorage.getItem(AUTH_SESSION_KEY), null);
+});
+
+check('세션 저장값이 깨졌으면 관리자로 인정하지 않는다', function () {
+  Auth.logout();
+  localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({ role: 'admin', token: 'x' }));
+  Auth.session = null; Auth.loaded = false;
+  ok(!Auth.isLoggedIn(), '토큰 형식이 아니면 거부');
+  eq(isAdmin(), false);
+  localStorage.setItem(AUTH_SESSION_KEY, 'not-json');
+  Auth.session = null; Auth.loaded = false;
+  ok(!Auth.isLoggedIn(), 'JSON 이 아니면 거부');
+  Auth.logout();
+});
+
+check('adminOnly 가드 — 비관리자는 막고 관리자는 통과', function () {
+  Auth.logout(); Auth.login('91292001');
+  eq(adminOnly('고객 삭제'), false);
+  Auth.logout(); Auth.login('jc00053!!!');
+  eq(adminOnly('고객 삭제'), true);
+  Auth.logout();
+});
+
+check('관리자 전용 동작 목록에 삭제·초기화·덮어쓰기가 모두 들어 있다', function () {
+  ['customer-delete', 'event-delete', 'consult-delete', 'reservation-delete', 'ops-delete',
+    'pol-del', 'pol-row-del', 'pol-clear-demo', 'act-clear-slots',
+    'reset-all', 'start-my-store', 'restore-json', 'sheet-restore', 'shared-push-first'
+  ].forEach(function (k) {
+    ok(ADMIN_ONLY_ACTIONS[k], k + ' 가 목록에 없습니다');
+  });
+});
+
+/* ------------------------- 화면(UI) — 비관리자에게 삭제 버튼 없음 ------------------------- */
+function renderAllScreens() {
+  DB = seedData();
+  App.polMonth = POLICY_UNIT_SEED_MONTH;
+  App.polCode = (DB.policies[0] || {}).code || '';
+  App.polSegment = '90K';
+  App.opsTab = '무선 개통';
+  App.opsStatus = '전체';
+  App.customerFilter = '전체';
+  App.consultTab = '상담 이력';
+  return {
+    customers: renderCustomers({}),
+    customerDetail: customerDetailHtml(DB.customers[0]),
+    ops: renderOps({ tab: '무선 개통' }),
+    change: renderOps({ tab: '변경·해지·대납' }),
+    accessories: renderOps({ tab: '악세사리' }),
+    cards: renderOps({ tab: '제휴카드·중고폰' }),
+    consult: renderConsult({ tab: '상담 이력' }),
+    calendar: (function () {
+      var d = (DB.events[0] || {}).date || todayISO();
+      return renderCalendar({ month: monthKey(d), date: d });
+    })(),
+    policies: renderPolicies({ month: POLICY_UNIT_SEED_MONTH, code: App.polCode, segment: '90K' }),
+    data: renderData({})
+  };
+}
+
+check('비관리자 화면에는 삭제·초기화 버튼이 하나도 없다', function () {
+  Auth.logout(); Auth.login('91292001');
+  var html = renderAllScreens();
+  var all = Object.keys(html).map(function (k) { return html[k]; }).join('\n');
+  ['customer-delete', 'ops-delete', 'consult-delete', 'reservation-delete', 'event-delete',
+    'pol-del', 'pol-row-del', 'pol-clear-demo', 'reset-all', 'start-my-store',
+    'restore-json', 'sheet-restore', 'shared-push-first', 'act-clear-slots'
+  ].forEach(function (action) {
+    ok(all.indexOf('data-action="' + action + '"') === -1, '비관리자 화면에 ' + action + ' 버튼이 남아 있습니다');
+  });
+  // 삭제 기능이 없는 것이지, 화면 자체가 비면 안 됩니다.
+  ok(html.customers.length > 500, '고객 화면은 그대로 그려져야 합니다');
+  ok(html.ops.length > 500, '개통 화면은 그대로 그려져야 합니다');
+  ok(html.policies.length > 500, '정책 화면은 그대로 그려져야 합니다');
+});
+
+check('관리자 화면에는 삭제·초기화 버튼이 그대로 있다', function () {
+  Auth.logout(); Auth.login('jc00053!!!');
+  var html = renderAllScreens();
+  var all = Object.keys(html).map(function (k) { return html[k]; }).join('\n');
+  ['customer-delete', 'ops-delete', 'consult-delete', 'event-delete',
+    'pol-del', 'pol-row-del', 'pol-clear-demo', 'reset-all', 'start-my-store',
+    'restore-json', 'sheet-restore'
+  ].forEach(function (action) {
+    ok(all.indexOf('data-action="' + action + '"') !== -1, '관리자 화면에 ' + action + ' 버튼이 없습니다');
+  });
+});
+
+/* 개통 등록 창(모달)은 화면 문자열을 그대로 받아 확인합니다. */
+function captureOpsFormHtml() {
+  var saved = document.getElementById;
+  var savedQS = document.querySelector;
+  var fakeDlg = {
+    className: '', innerHTML: '', open: true,
+    showModal: function () {}, close: function () {},
+    addEventListener: function () {},
+    querySelector: function () { return null; },
+    querySelectorAll: function () { return []; }
+  };
+  document.getElementById = function (id) { return id === 'modal' ? fakeDlg : null; };
+  document.querySelector = function () { return null; };
+  try {
+    openOpsForm('activation', null, '무선');
+  } finally {
+    document.getElementById = saved;
+    document.querySelector = savedQS;
+  }
+  return fakeDlg.innerHTML;
+}
+
+check('개통 등록 창 — 관리자는 정책·리베 비우기 버튼이 있고, 비관리자는 없다', function () {
+  DB = seedData();
+  Auth.logout(); Auth.login('jc00053!!!');
+  var adminHtml = captureOpsFormHtml();
+  ok(adminHtml.length > 1000, '개통 등록 창이 그려져야 합니다');
+  ok(adminHtml.indexOf('data-action="act-clear-slots"') !== -1, '관리자에게는 비우기 버튼이 있어야 합니다');
+  ok(adminHtml.indexOf('data-form="ops-save"') !== -1, '저장 폼이 있어야 합니다');
+
+  Auth.logout(); Auth.login('91292001');
+  var staffHtml = captureOpsFormHtml();
+  ok(staffHtml.length > 1000, '비관리자도 등록 창은 그대로');
+  ok(staffHtml.indexOf('data-action="act-clear-slots"') === -1, '비관리자에게는 비우기 버튼이 없어야 합니다');
+  ok(staffHtml.indexOf('data-form="ops-save"') !== -1, '저장 폼은 그대로');
+  Auth.logout();
+});
+
+/* --------------------------- 동작 — 비관리자는 실행 차단 --------------------------- */
+/* 테스트에는 app.js(라우터)를 넣지 않으므로, 삭제 뒤 화면 다시 그리기만 비워 둡니다. */
+if (typeof globalThis.renderRoute !== 'function') {
+  globalThis.renderRoute = function () {};
+}
+if (typeof globalThis.applyAuthChrome !== 'function') {
+  globalThis.applyAuthChrome = function () {};
+}
+if (typeof globalThis.updateBrand !== 'function') {
+  globalThis.updateBrand = function () {};
+}
+
+check('비관리자는 고객 삭제 핸들러가 실행되지 않는다', function () {
+  Auth.logout(); Auth.login('91292001');
+  DB = seedData();
+  var id = DB.customers[0].id;
+  var before = DB.customers.length;
+  ACTIONS['customer-delete']({ dataset: { id: id } });
+  eq(DB.customers.length, before, '고객이 삭제되면 안 됩니다');
+  ok(DB.customers.some(function (c) { return c.id === id; }), '대상 고객이 남아 있어야 합니다');
+});
+
+check('비관리자는 개통·일정·상담·예약 삭제가 막힌다', function () {
+  Auth.logout(); Auth.login('91292001');
+  DB = seedData();
+  var actBefore = DB.activations.length;
+  var eventBefore = DB.events.length;
+  var consultBefore = DB.consultations.length;
+  var resBefore = DB.reservations.length;
+
+  ACTIONS['ops-delete']({ dataset: { kind: 'activation', id: DB.activations[0].id } });
+  ACTIONS['ops-delete']({ dataset: { kind: 'change', id: DB.changes[0].id } });
+  ACTIONS['ops-delete']({ dataset: { kind: 'accessory', id: DB.accessories[0].id } });
+  ACTIONS['ops-delete']({ dataset: { kind: 'card', id: DB.cards[0].id } });
+  ACTIONS['event-delete']({ dataset: { id: DB.events[0].id } });
+  ACTIONS['consult-delete']({ dataset: { id: DB.consultations[0].id } });
+  ACTIONS['reservation-delete']({ dataset: { id: DB.reservations[0].id } });
+
+  eq(DB.activations.length, actBefore, '개통');
+  eq(DB.events.length, eventBefore, '일정');
+  eq(DB.consultations.length, consultBefore, '상담');
+  eq(DB.reservations.length, resBefore, '예약');
+});
+
+check('비관리자는 정책·단가 삭제와 초기화가 막힌다', function () {
+  Auth.logout(); Auth.login('91292001');
+  DB = seedData();
+  var polBefore = DB.policies.length;
+  var unitBefore = DB.unitPrices.length;
+  var custBefore = DB.customers.length;
+
+  ACTIONS['pol-del']({ dataset: { id: DB.policies[0].id } });
+  ACTIONS['pol-row-del']({ dataset: { id: DB.unitPrices[0].id } });
+  ACTIONS['pol-clear-demo']({ dataset: {} });
+  ACTIONS['reset-all']({ dataset: {} });
+  ACTIONS['start-my-store']({ dataset: {} });
+
+  eq(DB.policies.length, polBefore, '정책');
+  eq(DB.unitPrices.length, unitBefore, '단가');
+  eq(DB.customers.length, custBefore, '고객');
+});
+
+check('관리자는 삭제·초기화를 할 수 있다', function () {
+  Auth.logout(); Auth.login('jc00053!!!');
+  DB = seedData();
+
+  var id = DB.customers[0].id;
+  var before = DB.customers.length;
+  ACTIONS['customer-delete']({ dataset: { id: id } });
+  eq(DB.customers.length, before - 1, '고객 삭제');
+
+  var actBefore = DB.activations.length;
+  ACTIONS['ops-delete']({ dataset: { kind: 'activation', id: DB.activations[0].id } });
+  eq(DB.activations.length, actBefore - 1, '개통 삭제');
+
+  var polBefore = DB.policies.length;
+  ACTIONS['pol-del']({ dataset: { id: DB.policies[0].id } });
+  eq(DB.policies.length, polBefore - 1, '정책 삭제');
+
+  ACTIONS['reset-all']({ dataset: {} });
+  eq(DB.customers.length, 0, '전체 초기화');
+  ok(DB.policies.length > 0, '정책·단가는 유지');
+  Auth.logout();
+});

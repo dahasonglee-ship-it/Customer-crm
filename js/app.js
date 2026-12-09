@@ -3,6 +3,17 @@
    app.js · 라우터, 상단/사이드바 크롬, 오늘 알림 팝업, 전역 이벤트, 시작
    ========================================================================== */
 
+/* 관리자만 할 수 있는 동작 목록은 auth.js 의 ADMIN_ONLY_ACTIONS 를 씁니다.
+   (화면에서 버튼을 숨기더라도 남은 경로로 들어오면 app.js 의 클릭 처리에서 막습니다) */
+
+ACTIONS['auth-logout'] = function () {
+  if (!authLogout(true)) return;
+  /* 화면에 남은 자료를 지우고 처음 상태로 돌리기 위해 새로 고칩니다. */
+  try {
+    if (typeof location !== 'undefined' && typeof location.reload === 'function') location.reload();
+  } catch (e) { /* 새로 고칠 수 없으면 위에서 이미 로그인 화면을 띄웠습니다. */ }
+};
+
 const PAGE_META = {
   dashboard: ['대시보드', '오늘 매장 현황을 확인하세요'],
   customers: ['고객관리', '이름만 입력하면 성향과 진행 업무가 바로 보입니다'],
@@ -84,7 +95,7 @@ function updateChrome(route) {
   });
 
   const demo = document.getElementById('demo-banner');
-  if (demo) demo.hidden = !DB.demoMode;
+  if (demo) demo.hidden = !DB.demoMode || !isAdmin();
 
   // 공용 자료를 아직 설정하지 않았을 때는 첫 화면에 준비 안내를 보여 줍니다. (설정 화면에서는 카드 안내로 대신)
   const setupBanner = document.getElementById('shared-setup-banner');
@@ -117,6 +128,7 @@ function updateChrome(route) {
   if (custBadge) custBadge.hidden = true;
 
   updateBrand();
+  if (typeof applyAuthChrome === 'function') applyAuthChrome();
   updateSaveIndicator();
   document.title = DB.storeName + ' CRM · ' + meta[0];
 }
@@ -273,6 +285,21 @@ function registerServiceWorker() {
 
 /* ---------------------------------- 시작 ---------------------------------- */
 function boot() {
+  /* 비밀번호 확인 전에는 자료를 읽지도, 화면을 그리지도 않습니다. */
+  Auth.load();
+  bindAuthGate();
+  if (!Auth.isLoggedIn()) {
+    showAuthGate();
+    return;
+  }
+  applyAuthChrome();
+  startApp();
+}
+
+let appStarted = false;
+function startApp() {
+  if (appStarted) return;
+  appStarted = true;
   loadDB();
   updateBrand();
 
@@ -293,7 +320,13 @@ function boot() {
 
     const actionEl = e.target.closest('[data-action]');
     if (actionEl && !actionEl.disabled) {
-      const fn = ACTIONS[actionEl.dataset.action];
+      const actionName = actionEl.dataset.action;
+      if (ADMIN_ONLY_ACTIONS[actionName] && !isAdmin()) {
+        e.preventDefault();
+        adminOnly(ADMIN_ONLY_ACTIONS[actionName]);
+        return;
+      }
+      const fn = ACTIONS[actionName];
       if (fn) {
         e.preventDefault();
         try { fn(actionEl, e); } catch (err) { console.error(err); toast('처리 중 문제가 생겼습니다.', 'error'); }

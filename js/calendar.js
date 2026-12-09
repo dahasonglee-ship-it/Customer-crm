@@ -67,8 +67,8 @@ function renderCalendar(params) {
         '<span>' + time + (it.customerId ? esc(customerName(it.customerId)) + ' · ' : '') + esc(it.type || '일정') + (it.memo ? ' · ' + esc(it.memo) : '') + '</span></div>' +
         '<div class="di-actions"><button class="icon-mini" data-action="event-edit" data-id="' + it.id + '" title="수정">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>' +
-        '<button class="icon-mini" data-action="event-delete" data-id="' + it.id + '" title="삭제">' +
-        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button></div></div>';
+        (isAdmin() ? '<button class="icon-mini" data-action="event-delete" data-id="' + it.id + '" title="삭제">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button>' : '') + '</div></div>';
     }
     if (it.kind === 'res') {
       return '<div class="day-item res"><span class="di-bar"></span><div class="di-body"><strong>' + esc(customerName(it.customerId)) + ' · ' + esc(it.title) + '</strong>' +
@@ -165,7 +165,7 @@ function openEventForm(id, date) {
         textareaField('메모', 'memo', e ? e.memo : '', { rows: 3, placeholder: '준비물이나 확인할 내용을 적어두세요.' }) +
       '</div>' +
       '<div class="modal-foot">' +
-        (e ? '<button type="button" class="btn danger left" data-action="event-delete" data-id="' + e.id + '">삭제</button>' : '') +
+        (e && isAdmin() ? '<button type="button" class="btn danger left" data-action="event-delete" data-id="' + e.id + '">삭제</button>' : '') +
         '<button type="button" class="btn ghost" data-close>취소</button>' +
         '<button type="submit" class="btn primary">저장</button>' +
       '</div>' +
@@ -181,6 +181,7 @@ ACTIONS['event-edit'] = function (el) {
   openEventForm(el.dataset.id);
 };
 ACTIONS['event-delete'] = function (el) {
+  if (!adminOnly('일정 삭제')) return;
   const e = DB.events.find(function (x) { return x.id === el.dataset.id; });
   if (!e) return;
   if (!confirmDo('[' + e.title + '] 일정을 삭제할까요?')) return;

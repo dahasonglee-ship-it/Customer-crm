@@ -89,7 +89,7 @@ function consultRows() {
       '<td data-label="다음 할 일">' + (s.nextAction ? '<span class="muted-text">' + esc(s.nextAction) + '</span>' : '<span class="muted-text">—</span>') + '</td>' +
       '<td class="row-actions-cell" data-label=""><div class="row-actions">' +
         '<button class="icon-mini" data-action="consult-edit" data-id="' + s.id + '" title="수정">' + iconEdit() + '</button>' +
-        '<button class="icon-mini" data-action="consult-delete" data-id="' + s.id + '" title="삭제">' + iconTrash() + '</button>' +
+        (isAdmin() ? '<button class="icon-mini" data-action="consult-delete" data-id="' + s.id + '" title="삭제">' + iconTrash() + '</button>' : '') +
       '</div></td>' +
     '</tr>';
   }).join('');
@@ -223,7 +223,7 @@ function openReservationForm(id, customerId, date) {
         textareaField('메모', 'memo', r ? r.memo : '', { rows: 2, placeholder: '준비물·동반인 등' }) +
       '</div>' +
       '<div class="modal-foot">' +
-        (r ? '<button type="button" class="btn danger left" data-action="reservation-delete" data-id="' + r.id + '">삭제</button>' : '') +
+        (r && isAdmin() ? '<button type="button" class="btn danger left" data-action="reservation-delete" data-id="' + r.id + '">삭제</button>' : '') +
         '<button type="button" class="btn ghost" data-close>취소</button>' +
         '<button type="submit" class="btn primary">저장</button>' +
       '</div>' +
@@ -238,6 +238,7 @@ ACTIONS['consult-edit'] = function (el) {
   openConsultForm(el.dataset.id);
 };
 ACTIONS['consult-delete'] = function (el) {
+  if (!adminOnly('상담 기록 삭제')) return;
   const s = DB.consultations.find(function (x) { return x.id === el.dataset.id; });
   if (!s) return;
   if (!confirmDo('상담 기록을 삭제할까요?')) return;
@@ -259,6 +260,7 @@ ACTIONS['reservation-status'] = function (el) {
   toast('예약을 ' + r.status + ' 상태로 변경했습니다.', 'ok');
 };
 ACTIONS['reservation-delete'] = function (el) {
+  if (!adminOnly('예약 삭제')) return;
   const r = DB.reservations.find(function (x) { return x.id === el.dataset.id; });
   if (!r) return;
   if (!confirmDo('이 방문 예약을 삭제할까요?')) return;

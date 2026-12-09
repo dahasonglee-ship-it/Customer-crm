@@ -16,10 +16,10 @@ except ImportError:
     sys.exit(2)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FILES = ["js/core.js", "js/points.js", "js/ops.js", "js/policies.js", "js/customers.js", "js/calendar.js", "js/consult.js", "js/dashboard.js", "js/skill.js", "js/data.js"]
+FILES = ["js/auth.js", "js/core.js", "js/points.js", "js/ops.js", "js/policies.js", "js/customers.js", "js/calendar.js", "js/consult.js", "js/dashboard.js", "js/skill.js", "js/data.js"]
 
 PRELUDE = r"""
-var window = {};
+var window = { confirm: function () { return true; } };
 var document = {
   getElementById: function () { return null; },
   querySelector: function () { return null; },
@@ -92,11 +92,30 @@ def html_checks(root: pathlib.Path) -> list:
     # 실력지표 화면 파일 · PWA 캐시 · 시트 열
     check("index.html 이 js/skill.js 를 불러온다",
           'src="js/skill.js"' in html, "script 태그가 없습니다")
+    check("index.html 이 js/auth.js 를 core.js 보다 먼저 불러온다",
+          'src="js/auth.js"' in html and
+          html.index('src="js/auth.js"') < html.index('src="js/core.js"'), "script 순서 확인")
+    check("index.html 에 로그인 화면(비밀번호 입력·로그인 버튼)이 있다",
+          'id="auth-gate"' in html and 'id="auth-password"' in html and 'id="auth-submit"' in html,
+          "로그인 게이트 마크업 확인")
+    check("상단·사이드바에 권한 배지와 로그아웃 버튼이 있다",
+          'data-role-badge' in html and html.count('data-action="auth-logout"') >= 2,
+          "배지·로그아웃 버튼 확인")
     sw = (root / "sw.js").read_text(encoding="utf-8")
-    check("sw.js 캐시 버전이 customer-crm-v12 이다",
-          "customer-crm-v12" in sw, "CACHE_VERSION 확인")
+    check("sw.js 캐시 버전이 customer-crm-v13 이다",
+          "customer-crm-v13" in sw, "CACHE_VERSION 확인")
     check("sw.js 가 js/skill.js 를 캐시 목록에 넣었다",
           "./js/skill.js" in sw, "APP_SHELL 확인")
+    check("sw.js 가 js/auth.js 를 캐시 목록에 넣었다",
+          "./js/auth.js" in sw, "APP_SHELL 확인")
+
+    # 비밀번호 평문 노출 확인 — 코드·화면 어디에도 남기지 않습니다.
+    all_code = ""
+    for rel in ["index.html", "sw.js"] + ["js/" + p.name for p in (root / "js").glob("*.js")]:
+        all_code += (root / rel).read_text(encoding="utf-8")
+    for pw in ["jc00053!!!", "91292001"]:
+        check("비밀번호 평문(%s)이 코드에 없다" % ("관리자" if pw == "jc00053!!!" else "비관리자"),
+              pw not in all_code, "평문 비밀번호가 남아 있습니다")
     gs = (root / "apps-script" / "Code.gs").read_text(encoding="utf-8")
     for col in ["실적구분", "부가서비스", "보험"]:
         check("Code.gs '개통' 탭에 '%s' 열이 있다" % col,

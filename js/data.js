@@ -583,10 +583,10 @@ function openSharedMergeModal(info, localCount, sheetCount) {
       '<p>이 기기와 구글 시트에 모두 자료가 있습니다. 어느 자료를 기준으로 할까요?</p></div>' +
       '<button type="button" class="modal-close" data-close aria-label="닫기">✕</button></div>' +
     '<div class="modal-body"><div class="stack" style="gap:10px">' +
-      '<div class="merge-option"><strong>이 기기 화면의 자료</strong>' +
+      (isAdmin() ? '<div class="merge-option"><strong>이 기기 화면의 자료</strong>' +
         '<span>고객 ' + localCount + '명 · 지금 이 앱에 입력된 자료</span>' +
         '<button class="btn primary small" data-action="shared-push-first">이 기기 자료를 시트로 올리기</button>' +
-        '<span class="muted-text">관보님이 처음 준비할 때 · 직원들은 이 자료를 보게 되며, 시트에 있던 기존 내용은 이 자료로 바뀝니다.</span></div>' +
+        '<span class="muted-text">관보님이 처음 준비할 때 · 직원들은 이 자료를 보게 되며, 시트에 있던 기존 내용은 이 자료로 바뀝니다.</span></div>' : '') +
       '<div class="merge-option"><strong>구글 시트의 자료</strong>' +
         '<span>고객 ' + sheetCount + '명' + (info.savedBy ? ' · 마지막 저장 ' + esc(info.savedBy) : '') + (sheetAt ? ' (' + esc(sheetWhen(String(sheetAt))) + ')' : '') + '</span>' +
         '<button class="btn small" data-action="shared-pull-first">시트 자료 불러오기</button>' +
@@ -607,6 +607,7 @@ ACTIONS['shared-pull-first'] = function () {
 };
 
 ACTIONS['shared-push-first'] = function () {
+  if (!adminOnly('이 기기 자료로 시트 덮어쓰기')) return;
   closeModal();
   saveSheetSettings({ shared: true, auto: true });
   refreshSheetUi();
@@ -683,7 +684,9 @@ function renderData() {
           '<div class="divider"></div>' +
           '<div class="settings-row"><div class="sr-body"><strong>예시 데이터</strong><span>' + (DB.demoMode ? '지금은 예시 데이터로 둘러보는 중입니다.' : '내 매장 데이터로 사용 중입니다.') + '</span></div>' +
             (DB.demoMode
-              ? '<button class="btn danger small" data-action="start-my-store">예시 데이터 비우기</button>'
+              ? (isAdmin()
+                ? '<button class="btn danger small" data-action="start-my-store">예시 데이터 비우기</button>'
+                : '<span class="badge muted">관리자만 비울 수 있습니다</span>')
               : (DB.customers.length === 0 ? '<button class="btn small" data-action="seed-demo">예시 데이터 넣기</button>' : '<span class="badge ok">사용 중</span>')) +
           '</div>' +
         '</div>' +
@@ -716,7 +719,7 @@ function renderData() {
               '<button type="button" class="btn small shared-only" data-action="sheet-refresh">새로고침 · 시트에서 최신 불러오기</button>' +
               '<button type="button" class="btn small" data-action="sheet-test">연결 테스트</button>' +
               '<button type="button" class="btn small" data-action="sheet-backup-now">지금 시트로 백업</button>' +
-              '<button type="button" class="btn small" data-action="sheet-restore">시트에서 불러오기(복원)</button>' +
+              (isAdmin() ? '<button type="button" class="btn small" data-action="sheet-restore">시트에서 불러오기(복원)</button>' : '') +
             '</div>' +
           '</form>' +
           '<div class="divider"></div>' +
@@ -762,7 +765,7 @@ function renderData() {
         '<div class="data-body">' +
           '<div class="data-actions">' +
             '<button class="btn primary" data-action="backup-json">JSON 백업 내보내기</button>' +
-            '<button class="btn" data-action="restore-json">JSON 불러오기</button>' +
+            (isAdmin() ? '<button class="btn" data-action="restore-json">JSON 불러오기</button>' : '') +
             '<button class="btn" data-action="backup-csv">고객 목록 CSV</button>' +
           '</div>' +
           '<div class="divider"></div>' +
@@ -800,7 +803,7 @@ function renderData() {
         '</div>' +
       '</section>' +
 
-      '<section class="card data-card danger-zone">' +
+      (isAdmin() ? '<section class="card data-card danger-zone">' +
         '<div class="card-head"><h3>⚠️ 위험 구역</h3></div>' +
         '<div class="data-body">' +
           '<div class="settings-row">' +
@@ -809,8 +812,7 @@ function renderData() {
           '</div>' +
           '<p class="muted-text" style="margin-top:8px">삭제 전에 꼭 JSON 백업을 받아 두세요. 초기화한 자료는 되돌릴 수 없습니다.</p>' +
         '</div>' +
-      '</section>' +
-
+      '</section>' : '') +
     '</div>';
 }
 
@@ -825,6 +827,7 @@ ACTIONS['backup-csv'] = function () {
   toast('고객 목록 CSV를 내려받았습니다.', 'ok');
 };
 ACTIONS['restore-json'] = function () {
+  if (!adminOnly('JSON 불러오기(덮어쓰기)')) return;
   const input = document.getElementById('json-import');
   if (!input) return;
   input.value = '';
@@ -841,6 +844,7 @@ ACTIONS['seed-demo'] = function () {
   toast('예시 데이터를 넣었습니다.', 'ok');
 };
 ACTIONS['start-my-store'] = function () {
+  if (!adminOnly('예시 데이터 비우기')) return;
   if (!confirmDo('예시 데이터를 모두 지우고 내 매장을 시작할까요?\n직접 등록한 고객과 업무는 그대로 남습니다.')) return;
   ['customers', 'activations', 'changes', 'accessories', 'cards', 'reservations', 'consultations', 'events'].forEach(function (k) {
     DB[k] = DB[k].filter(function (x) { return x.demo !== true; });
@@ -857,6 +861,7 @@ ACTIONS['start-my-store'] = function () {
   toast('예시 데이터를 비웠습니다. 내 매장을 시작해 보세요!', 'ok');
 };
 ACTIONS['reset-all'] = function () {
+  if (!adminOnly('전체 데이터 초기화')) return;
   if (!confirmDo('모든 자료를 삭제하고 빈 매장으로 시작할까요?\n고객·개통·상담 자료가 지워지고, 정책·단가표와 세율 설정은 유지됩니다.\n삭제한 자료는 되돌릴 수 없습니다.')) return;
   if (!confirmDo('마지막 확인입니다. 정말 전체 데이터를 초기화할까요?\n(권장: 먼저 JSON 백업을 받아 두세요)')) return;
   const keep = {
@@ -944,6 +949,7 @@ ACTIONS['sheet-refresh'] = function () {
 };
 
 ACTIONS['sheet-restore'] = function () {
+  if (!adminOnly('시트에서 불러오기(덮어쓰기)')) return;
   const cfg = sheetSettings();
   const url = normalizeSheetUrl(cfg.url);
   if (!url) { toast('먼저 Apps Script 웹앱 URL을 저장해 주세요.', 'error'); return; }
@@ -1036,6 +1042,7 @@ CHANGES['sheet-auto'] = function (el) {
 /* JSON 파일 읽기 (app.js의 파일 입력 change 이벤트에서 호출) */
 function handleImportFile(file) {
   if (!file) return;
+  if (!adminOnly('JSON 불러오기(덮어쓰기)')) return;
   const reader = new FileReader();
   reader.onload = function () {
     let parsed;
