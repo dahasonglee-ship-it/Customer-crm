@@ -1995,6 +1995,19 @@ body.auth-locked .app { display: none; }
   box-shadow: 0 14px 26px -16px rgba(47, 107, 255, .95);
 }
 .auth-submit:disabled { opacity: .72; cursor: default; }
+.auth-google {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  background: #fff;
+  color: #1f2937;
+  border: 1.5px solid var(--line);
+  box-shadow: 0 8px 18px -14px rgba(15, 23, 42, .65);
+}
+.auth-google svg { width: 18px; height: 18px; flex: none; }
+.auth-google:hover { border-color: #c8d2e3; background: #fbfcff; }
+.auth-google:disabled { background: #f4f6fb; color: var(--muted); }
 .auth-note { margin-top: 16px; font-size: 11px; line-height: 1.65; color: var(--muted-2); }
 
 /* ------------------------------ 권한 배지 ------------------------------ */

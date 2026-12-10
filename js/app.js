@@ -285,15 +285,17 @@ function registerServiceWorker() {
 
 /* ---------------------------------- 시작 ---------------------------------- */
 function boot() {
-  /* 비밀번호 확인 전에는 자료를 읽지도, 화면을 그리지도 않습니다. */
+  /* 구글 로그인을 마치기 전에는 자료를 읽지도, 화면을 그리지도 않습니다. */
   Auth.load();
   bindAuthGate();
   if (!Auth.isLoggedIn()) {
     showAuthGate();
+    authWatchFirebase();
     return;
   }
   applyAuthChrome();
   startApp();
+  authWatchFirebase();
 }
 
 let appStarted = false;

@@ -2,11 +2,12 @@
    Customer-crm 서비스 워커 (앱처럼 설치 · 오프라인에서도 화면이 열림)
 
    · 앱 화면 파일(HTML/CSS/JS/아이콘)만 캐시합니다.
-   · 구글 시트(Apps Script) 통신은 절대 캐시하지 않습니다. (항상 최신 자료)
+   · Firebase SDK(www.gstatic.com)·구글 로그인(accounts.google.com 등) 은 절대 가로채지 않습니다.
+   · 구글 시트(Apps Script) 통신도 절대 캐시하지 않습니다. (항상 최신 자료)
    · 새 버전이 배포되면 CACHE_VERSION 을 올리세요. install 에서 skipWaiting,
      activate 에서 옛 캐시 삭제 + clients.claim 으로 옛 화면이 계속 뜨는 일을 막습니다.
    ============================================================================ */
-const CACHE_VERSION = 'customer-crm-v13';
+const CACHE_VERSION = 'customer-crm-v14';
 const CACHE_NAME = CACHE_VERSION;
 
 const APP_SHELL = [
@@ -59,6 +60,12 @@ function isAsset(url) {
   return /\.(png|jpe?g|gif|svg|ico|webp|woff2?)$/i.test(url.pathname);
 }
 
+/* Firebase SDK·구글 로그인처럼 앱 밖에서 오는 파일은 손대지 않습니다. */
+function isExternalService(url) {
+  return /(^|\.)gstatic\.com$|(^|\.)googleapis\.com$|(^|\.)google\.com$|(^|\.)firebaseapp\.com$|(^|\.)firebase\.com$/i
+    .test(url.hostname);
+}
+
 self.addEventListener('fetch', function (event) {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -66,7 +73,8 @@ self.addEventListener('fetch', function (event) {
   let url;
   try { url = new URL(req.url); } catch (e) { return; }
 
-  // 다른 곳(구글 시트 등)으로 가는 요청은 손대지 않습니다.
+  // Firebase SDK·구글 로그인·다른 곳(구글 시트 등)으로 가는 요청은 손대지 않습니다.
+  if (isExternalService(url)) return;
   if (url.origin !== self.location.origin) return;
   if (url.pathname.indexOf('/macros/') !== -1) return;
   if (/\/(sw\.js)$/.test(url.pathname)) return;

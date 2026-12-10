@@ -1680,46 +1680,67 @@ check('정책 자동 적용 버튼 조건 — 이름만 있어도 기기·구간
 });
 
 /* ========================================================================
-   v13. 관리자 / 비관리자 로그인 · 권한 분리
+   v14. 허용된 구글 계정 로그인 ( Firebase Auth ) · 권한 분리
    ======================================================================== */
 
-check('SHA-256 (순수 JS 폴백) 이 표준 값과 같다', function () {
-  eq(sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', '빈 문자열');
-  eq(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 'abc');
-  eq(sha256Hex('한글'), 'bd87f9bb68b67d2fa1cb82b6751820e946d5b1316d25d5fd96512fb4be44a2a8', '한글(UTF-8)');
-});
+/* 시험용 직원 계정 — 실제 배포본의 ALLOWED_USERS 에는 관리자 한 명만 들어 있습니다. */
+const TEST_STAFF_EMAIL = 'staff@daha.test';
+ALLOWED_USERS[TEST_STAFF_EMAIL] = 'staff';
+const ADMIN_EMAIL = 'dahasonglee@gmail.com';
 
-check('관리자 비밀번호로는 관리자 역할', function () {
-  eq(authRoleForPassword('jc00053!!!'), 'admin');
-});
-check('비관리자 비밀번호로는 비관리자 역할', function () {
-  eq(authRoleForPassword('91292001'), 'staff');
-});
-check('틀린 비밀번호·빈 값은 로그인 실패', function () {
-  eq(authRoleForPassword('91292000'), '', '한 글자 다름');
-  eq(authRoleForPassword('jc00053!!'), '', '느낌표 부족');
-  eq(authRoleForPassword('JC00053!!!'), '', '대문자');
-  eq(authRoleForPassword(''), '', '빈 값');
-  eq(authRoleForPassword(null), '', 'null');
-});
-
-check('로그인하면 저장되고 앱을 다시 열어도 유지된다', function () {
+function loginAdmin() {
   Auth.logout();
-  ok(!Auth.isLoggedIn(), '처음에는 로그아웃 상태');
-  eq(isAdmin(), false);
+  return Auth.loginAs(ADMIN_EMAIL, 'uid-admin');
+}
+function loginStaff() {
+  ALLOWED_USERS[TEST_STAFF_EMAIL] = 'staff';
+  Auth.logout();
+  return Auth.loginAs(TEST_STAFF_EMAIL, 'uid-staff');
+}
 
-  eq(Auth.login('91292001'), 'staff');
+check('배포본 허용 목록에는 관리자 한 명만 있다', function () {
+  var keys = Object.keys(ALLOWED_USERS).filter(function (k) { return k.indexOf('@daha.test') === -1; });
+  eq(keys.length, 1, '허용 계정 수');
+  eq(keys[0], ADMIN_EMAIL);
+  eq(ALLOWED_USERS[ADMIN_EMAIL], 'admin');
+});
+
+check('허용된 관리자 구글 계정은 관리자 역할', function () {
+  eq(roleForEmail('dahasonglee@gmail.com'), 'admin');
+  eq(roleForEmail('  DahasongLee@Gmail.com '), 'admin', '대소문자·공백은 무시');
+});
+check('허용 목록에 없는 구글 계정은 들어올 수 없다', function () {
+  eq(roleForEmail('someone@gmail.com'), '');
+  eq(roleForEmail(''), '');
+  eq(roleForEmail(null), '');
+  eq(Auth.loginAs('someone@gmail.com', 'uid-x'), '', '세션도 만들어지지 않는다');
+  ok(!Auth.isLoggedIn());
+  Auth.logout();
+});
+check('허용 목록에 직원을 추가하면 비관리자로 동작한다', function () {
+  ALLOWED_USERS[TEST_STAFF_EMAIL] = 'staff';
+  eq(roleForEmail(TEST_STAFF_EMAIL), 'staff');
+  eq(Auth.loginAs(TEST_STAFF_EMAIL, 'uid-s'), 'staff');
   ok(Auth.isLoggedIn());
-  eq(Auth.role(), 'staff');
   eq(Auth.label(), '비관리자');
   eq(isAdmin(), false);
-  ok(String(localStorage.getItem(AUTH_SESSION_KEY)).indexOf('staff') !== -1, '역할 저장');
+  Auth.logout();
+});
 
-  // 앱을 다시 연 것처럼 저장소에서 다시 읽습니다.
+check('구글로 로그인하면 저장되고 앱을 다시 열어도 유지된다', function () {
+  loginStaff();
+  ok(Auth.isLoggedIn(), '로그인 상태');
+  eq(Auth.role(), 'staff');
+  eq(Auth.email(), TEST_STAFF_EMAIL);
+  eq(isAdmin(), false);
+  ok(String(localStorage.getItem(AUTH_SESSION_KEY)).indexOf(TEST_STAFF_EMAIL) !== -1, '계정 저장');
+
+  // 앱을 다시 연 것처럼 저장소에서 다시 읽어 봅니다.
   Auth.session = null;
   Auth.loaded = false;
   ok(Auth.isLoggedIn(), '저장된 세션 복원');
   eq(Auth.role(), 'staff');
+  Auth.logout();
 });
 
 check('로그아웃하면 세션이 지워진다', function () {
@@ -1728,11 +1749,16 @@ check('로그아웃하면 세션이 지워진다', function () {
   eq(localStorage.getItem(AUTH_SESSION_KEY), null);
 });
 
-check('세션 저장값이 깨졌으면 관리자로 인정하지 않는다', function () {
+check('세션 저장값이 깨졌거나 허용 목록 밖 계정이면 관리자로 인정하지 않는다', function () {
   Auth.logout();
-  localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({ role: 'admin', token: 'x' }));
+  localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({ email: 'DAHASONGLEE@gmail.com', role: 'staff', token: 'aaaaaaaaaaaaaaaa' }));
   Auth.session = null; Auth.loaded = false;
-  ok(!Auth.isLoggedIn(), '토큰 형식이 아니면 거부');
+  ok(Auth.isLoggedIn(), '허용된 계정이면 복원');
+  eq(Auth.role(), 'admin', '역할은 저장값이 아니라 허용 목록으로 다시 계산');
+  Auth.logout();
+  localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({ email: 'hacker@gmail.com', role: 'admin', token: 'aaaaaaaaaaaaaaaa' }));
+  Auth.session = null; Auth.loaded = false;
+  ok(!Auth.isLoggedIn(), '허용 목록에 없는 계정은 거부');
   eq(isAdmin(), false);
   localStorage.setItem(AUTH_SESSION_KEY, 'not-json');
   Auth.session = null; Auth.loaded = false;
@@ -1741,9 +1767,9 @@ check('세션 저장값이 깨졌으면 관리자로 인정하지 않는다', fu
 });
 
 check('adminOnly 가드 — 비관리자는 막고 관리자는 통과', function () {
-  Auth.logout(); Auth.login('91292001');
+  loginStaff();
   eq(adminOnly('고객 삭제'), false);
-  Auth.logout(); Auth.login('jc00053!!!');
+  loginAdmin();
   eq(adminOnly('고객 삭제'), true);
   Auth.logout();
 });
@@ -1785,7 +1811,7 @@ function renderAllScreens() {
 }
 
 check('비관리자 화면에는 삭제·초기화 버튼이 하나도 없다', function () {
-  Auth.logout(); Auth.login('91292001');
+  loginStaff();
   var html = renderAllScreens();
   var all = Object.keys(html).map(function (k) { return html[k]; }).join('\n');
   ['customer-delete', 'ops-delete', 'consult-delete', 'reservation-delete', 'event-delete',
@@ -1801,7 +1827,7 @@ check('비관리자 화면에는 삭제·초기화 버튼이 하나도 없다', 
 });
 
 check('관리자 화면에는 삭제·초기화 버튼이 그대로 있다', function () {
-  Auth.logout(); Auth.login('jc00053!!!');
+  loginAdmin();
   var html = renderAllScreens();
   var all = Object.keys(html).map(function (k) { return html[k]; }).join('\n');
   ['customer-delete', 'ops-delete', 'consult-delete', 'event-delete',
@@ -1836,13 +1862,13 @@ function captureOpsFormHtml() {
 
 check('개통 등록 창 — 관리자는 정책·리베 비우기 버튼이 있고, 비관리자는 없다', function () {
   DB = seedData();
-  Auth.logout(); Auth.login('jc00053!!!');
+  loginAdmin();
   var adminHtml = captureOpsFormHtml();
   ok(adminHtml.length > 1000, '개통 등록 창이 그려져야 합니다');
   ok(adminHtml.indexOf('data-action="act-clear-slots"') !== -1, '관리자에게는 비우기 버튼이 있어야 합니다');
   ok(adminHtml.indexOf('data-form="ops-save"') !== -1, '저장 폼이 있어야 합니다');
 
-  Auth.logout(); Auth.login('91292001');
+  loginStaff();
   var staffHtml = captureOpsFormHtml();
   ok(staffHtml.length > 1000, '비관리자도 등록 창은 그대로');
   ok(staffHtml.indexOf('data-action="act-clear-slots"') === -1, '비관리자에게는 비우기 버튼이 없어야 합니다');
@@ -1863,7 +1889,7 @@ if (typeof globalThis.updateBrand !== 'function') {
 }
 
 check('비관리자는 고객 삭제 핸들러가 실행되지 않는다', function () {
-  Auth.logout(); Auth.login('91292001');
+  loginStaff();
   DB = seedData();
   var id = DB.customers[0].id;
   var before = DB.customers.length;
@@ -1873,7 +1899,7 @@ check('비관리자는 고객 삭제 핸들러가 실행되지 않는다', funct
 });
 
 check('비관리자는 개통·일정·상담·예약 삭제가 막힌다', function () {
-  Auth.logout(); Auth.login('91292001');
+  loginStaff();
   DB = seedData();
   var actBefore = DB.activations.length;
   var eventBefore = DB.events.length;
@@ -1895,7 +1921,7 @@ check('비관리자는 개통·일정·상담·예약 삭제가 막힌다', func
 });
 
 check('비관리자는 정책·단가 삭제와 초기화가 막힌다', function () {
-  Auth.logout(); Auth.login('91292001');
+  loginStaff();
   DB = seedData();
   var polBefore = DB.policies.length;
   var unitBefore = DB.unitPrices.length;
@@ -1913,7 +1939,7 @@ check('비관리자는 정책·단가 삭제와 초기화가 막힌다', functio
 });
 
 check('관리자는 삭제·초기화를 할 수 있다', function () {
-  Auth.logout(); Auth.login('jc00053!!!');
+  loginAdmin();
   DB = seedData();
 
   var id = DB.customers[0].id;

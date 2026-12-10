@@ -95,15 +95,40 @@ def html_checks(root: pathlib.Path) -> list:
     check("index.html 이 js/auth.js 를 core.js 보다 먼저 불러온다",
           'src="js/auth.js"' in html and
           html.index('src="js/auth.js"') < html.index('src="js/core.js"'), "script 순서 확인")
-    check("index.html 에 로그인 화면(비밀번호 입력·로그인 버튼)이 있다",
-          'id="auth-gate"' in html and 'id="auth-password"' in html and 'id="auth-submit"' in html,
-          "로그인 게이트 마크업 확인")
+    check("index.html 에 로그인 화면(구글 로그인 버튼)이 있다",
+          'id="auth-gate"' in html and 'id="auth-google"' in html and
+          'Google 계정으로 로그인' in html,
+          "구글 로그인 게이트 마크업 확인")
+    check("index.html 에서 비밀번호 입력란을 없앴다",
+          'id="auth-password"' not in html and 'type="password"' not in html,
+          "비밀번호 입력란이 남아 있습니다")
+    check("index.html 이 Firebase SDK(compat) 를 auth.js 보다 먼저 불러온다",
+          "gstatic.com/firebasejs/" in html and "firebase-auth-compat.js" in html and
+          html.index("firebase-auth-compat.js") < html.index('src="js/auth.js"'),
+          "Firebase SDK script 순서 확인")
+    authjs = (root / "js" / "auth.js").read_text(encoding="utf-8")
+    im = re.search(r"const ALLOWED_USERS = \{(.*?)\};", authjs, re.S)
+    allowed = im.group(1) if im else ""
+    check("auth.js 허용 목록이 dahasonglee@gmail.com 관리자 한 명이다",
+          "'dahasonglee@gmail.com': 'admin'" in allowed and allowed.count(":") == 1,
+          "ALLOWED_USERS 확인: " + allowed.strip()[:120])
+    check("auth.js 가 Firebase 프로젝트 설정(daha-telnara-crm)을 쓴다",
+          "projectId: 'daha-telnara-crm'" in authjs and
+          "daha-telnara-crm.firebaseapp.com" in authjs, "FIREBASE_CONFIG 확인")
+    check("auth.js 가 구글 팝업 로그인과 리디렉션 대체 경로를 쓴다",
+          "signInWithPopup" in authjs and "signInWithRedirect" in authjs,
+          "signInWithPopup / signInWithRedirect 확인")
+    check("auth.js 가 허용되지 않은 계정을 즉시 signOut 한다",
+          "접근 권한이 없는 구글 계정입니다. 관리자에게 문의하세요." in authjs and
+          "signOut()" in authjs, "미허용 계정 차단 확인")
     check("상단·사이드바에 권한 배지와 로그아웃 버튼이 있다",
           'data-role-badge' in html and html.count('data-action="auth-logout"') >= 2,
           "배지·로그아웃 버튼 확인")
     sw = (root / "sw.js").read_text(encoding="utf-8")
-    check("sw.js 캐시 버전이 customer-crm-v13 이다",
-          "customer-crm-v13" in sw, "CACHE_VERSION 확인")
+    check("sw.js 캐시 버전이 customer-crm-v14 이다",
+          "customer-crm-v14" in sw, "CACHE_VERSION 확인")
+    check("sw.js 가 Firebase SDK·구글 로그인 요청을 가로채지 않는다",
+          "isExternalService" in sw and "gstatic" in sw, "외부 SDK 예외 확인")
     check("sw.js 가 js/skill.js 를 캐시 목록에 넣었다",
           "./js/skill.js" in sw, "APP_SHELL 확인")
     check("sw.js 가 js/auth.js 를 캐시 목록에 넣었다",
@@ -120,6 +145,18 @@ def html_checks(root: pathlib.Path) -> list:
     for col in ["실적구분", "부가서비스", "보험"]:
         check("Code.gs '개통' 탭에 '%s' 열이 있다" % col,
               ("'%s'" % col) in gs, "열 이름이 없습니다")
+
+    # Firebase Hosting 배포 설정
+    fb = json.loads((root / "firebase.json").read_text(encoding="utf-8"))
+    ignore = fb.get("hosting", {}).get("ignore", [])
+    check("firebase.json 이 현재 폴더를 public 으로 올린다",
+          fb.get("hosting", {}).get("public") == ".", "public 설정 확인")
+    check("firebase.json 이 tests·.git 등을 올리지 않는다",
+          any(i.startswith("tests") for i in ignore) and
+          any(i.startswith("**/.") for i in ignore), "ignore 설정 확인")
+    rc = json.loads((root / ".firebaserc").read_text(encoding="utf-8"))
+    check(".firebaserc 기본 프로젝트가 daha-telnara-crm 이다",
+          rc.get("projects", {}).get("default") == "daha-telnara-crm", ".firebaserc 확인")
     return results
 
 
