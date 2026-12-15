@@ -14,7 +14,6 @@ const SKILL_BUILTIN_THROUGH_MONTH = '2026-11';
 /* 2026-12 부터 새로 생긴 지표 — 캐치콜플러스 유치율 (50%↑ 5P / 55%↑ 10P, M+4개월 차 유지) */
 const SKILL_FIRST_EXTRA_MONTH = '2026-12';
 const SKILL_INDICATOR_KEYS = ['choice110', 'essentialL', 'phoneCare', 'affiliateLife'];
-const SKILL_INDICATOR_KEYS_EXTRA = ['catchCallPlus'];
 const SKILL_INDICATOR_LABELS = {
   choice110: '110K 이상 초이스',
   essentialL: '필수팩L 유치율',
@@ -93,11 +92,12 @@ const SKILL_BUILTIN_2026_12 = {
   gradeTable: DEFAULT_SKILL_CONFIG.gradeTable,
   indicators: Object.assign({}, DEFAULT_SKILL_CONFIG.indicators, { catchCallPlus: SKILL_CATCH_CALL_INDICATOR })
 };
-/* 그 달에 쓰는 지표 항목 — 2026-11 이하는 4개, 2026-12 부터는 캐치콜플러스를 더한 5개 */
+/* 그 달에 쓰는 지표 항목 — 2026-11 이하는 4개, 2026-12 부터는 캐치콜플러스를 더한 5개
+   (MRA-00-02 표 순서: 110K 초이스 → 필수팩L → 캐치콜플러스 → 365폰케어 → 제휴카드+상조) */
 function skillIndicatorKeysForMonth(month) {
   const t = skillMonthKeyOnly(month);
   return (!!t && t >= SKILL_FIRST_EXTRA_MONTH)
-    ? SKILL_INDICATOR_KEYS.concat(SKILL_INDICATOR_KEYS_EXTRA)
+    ? ['choice110', 'essentialL', 'catchCallPlus', 'phoneCare', 'affiliateLife']
     : SKILL_INDICATOR_KEYS.slice();
 }
 
