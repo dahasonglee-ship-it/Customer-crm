@@ -1011,7 +1011,7 @@ function openActivationForm(rec, type, presetCustomerId) {
             '<div class="field full"><span>부가서비스</span>' +
               '<div class="addon-chips">' + addonChipsHtml(a) + '</div>' +
               '<input type="text" name="addonsExtra" value="' + esc(addonExtraText(a)) + '" data-live="act" autocomplete="off" placeholder="목록에 없는 부가서비스 (쉼표로 구분)">' +
-              '<span class="hint">필수팩L·글로벌FREE는 필수팩L 유치율, 유튜브·디바이스·넷플릭스·구글AI는 110K 초이스 가중치(1.2 · 1.5 · 1.7) 판정에 쓰입니다.</span></div>' +
+              '<span class="hint">필수팩L·글로벌FREE는 필수팩L 유치율, 캐치콜플러스는 캐치콜플러스 유치율(12월부터), 유튜브·디바이스·넷플릭스·구글AI는 110K 초이스 가중치(1.2 · 1.5 · 1.7) 판정에 쓰입니다.</span></div>' +
             '<label class="field"><span>보험</span><select name="insurance" data-live="act">' +
               SKILL_INSURANCE_OPTIONS.map(function (o) {
                 return '<option value="' + esc(o.value) + '"' + (o.value === String(a.insurance || '') ? ' selected' : '') + '>' + esc(o.label) + '</option>';
