@@ -2242,7 +2242,7 @@ function wiredRowsHtml() {
         wiredDetailItem('패밀리여부', esc(a.family || '')) +
         wiredDetailItem('TV 추가단말', esc(addText(['tvAdd1', 'tvAdd2', 'tvAdd3']))) +
         wiredDetailItem('STB 추가단말', esc(addText(['stbAdd1', 'stbAdd2', 'stbAdd3']))) +
-        wiredDetailItem('유선리베', esc(rebateText) + (rebateText ? '원' : '')) +
+        wiredDetailItem('유선리베', rebateText ? esc(rebateText) + ' = ' + Number(s.rebateSum).toLocaleString('ko-KR') + '원' : '') +
         wiredDetailItem('세금 (13.3%)', Number(s.tax).toLocaleString('ko-KR') + '원') +
         wiredDetailItem('사은품돌려받기', s.giftBack ? Number(s.giftBack).toLocaleString('ko-KR') + '원' : '') +
         wiredDetailItem('현금입금', s.cashIn ? Number(s.cashIn).toLocaleString('ko-KR') + '원' : '') +
@@ -2299,7 +2299,7 @@ function wiredRenewalCardHtml(a, today) {
   }).join('');
   return '<article class="wired-renew-card">' +
     '<div class="wrc-head"><strong>' + esc(name || '고객 미지정') + '</strong>' +
-      '<span class="badge ' + (info.state === '만료' ? 'danger' : 'info') + ' no-dot">' + (info.state === '만료' ? '만료 · 갱신가능' : info.label) + '</span></div>' +
+      '<span class="badge ' + (info.state === '만료' ? 'danger' : 'info') + ' no-dot">' + (info.state === '만료' ? '만료 · 갱신가능' : '갱신가능') + '</span></div>' +
     '<div class="wrc-meta">' +
       (phone ? '<a href="tel:' + esc(digits(phone)) + '">' + esc(phone) + '</a>' : '<span class="muted-text">전화번호 없음</span>') +
       (birth ? ' · ' + esc(ageOf(birth)) : '') +
@@ -2437,11 +2437,11 @@ function openWiredForm(rec) {
         '<div class="settle-grid">' +
           '<div class="settle-form">' +
             '<div class="form-grid three">' +
-              wiredMoneyField('유선리베1', 'wiredRebate1', rebates[0], { placeholder: '200,000' }) +
-              wiredMoneyField('유선리베2', 'wiredRebate2', rebates[1], { placeholder: '50,000' }) +
-              wiredMoneyField('유선리베3', 'wiredRebate3', rebates[2], { placeholder: '0' }) +
-              wiredMoneyField('유선리베4', 'wiredRebate4', rebates[3], { placeholder: '0' }) +
-              wiredMoneyField('유선리베5', 'wiredRebate5', rebates[4], { placeholder: '0' }) +
+              wiredMoneyField('유선리베1', 'wiredRebate1', rebates[0] || '', { placeholder: '200,000' }) +
+              wiredMoneyField('유선리베2', 'wiredRebate2', rebates[1] || '', { placeholder: '50,000' }) +
+              wiredMoneyField('유선리베3', 'wiredRebate3', rebates[2] || '', { placeholder: '0' }) +
+              wiredMoneyField('유선리베4', 'wiredRebate4', rebates[3] || '', { placeholder: '0' }) +
+              wiredMoneyField('유선리베5', 'wiredRebate5', rebates[4] || '', { placeholder: '0' }) +
               '<label class="field"><span>판매자</span><input type="text" name="seller" value="' + esc(a.seller || '') + '" autocomplete="off" data-live="wired" placeholder="예) 김유진"></label>' +
               '<label class="field"><span>사은품</span><input type="text" name="giftName" value="' + esc(a.giftName || '') + '" autocomplete="off" data-live="wired" placeholder="예) 상품권 5만원"></label>' +
               wiredMoneyField('사은품금액', 'giftAmount', a.giftAmount, { placeholder: '50,000', hint: '마진에 바로 들어가지 않습니다(돌려받기 금액만 +).' }) +
@@ -2715,6 +2715,12 @@ ACTIONS['wired-period'] = function (el) {
 CHANGES['wired-sort'] = function (el) {
   App.wiredSort = el.value;
   wiredGo({ sort: el.value });
+};
+ACTIONS['wired-view'] = function (el) {
+  openWiredViewModal(el.dataset.id);
+};
+ACTIONS['wired-contact'] = function (el) {
+  openWiredContactModal(el.dataset.id);
 };
 ACTIONS['wired-expand'] = function (el) {
   const tr = el.closest('tr');

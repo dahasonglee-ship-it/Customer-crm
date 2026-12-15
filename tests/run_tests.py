@@ -175,6 +175,14 @@ def html_checks(root: pathlib.Path) -> list:
     check("firebase.json 이 tests·.git 등을 올리지 않는다",
           any(i.startswith("tests") for i in ignore) and
           any(i.startswith("**/.") for i in ignore), "ignore 설정 확인")
+    # 화면에서 쓰는 data-action 이 모두 처리 함수를 갖는지 (유선 화면 포함)
+    all_js = "".join((root / "js" / f.name).read_text(encoding="utf-8") for f in (root / "js").glob("*.js"))
+    used = set(re.findall(r'data-action="([A-Za-z0-9_-]+)"', all_js + html))
+    defined = set(re.findall(r"ACTIONS\['([A-Za-z0-9_-]+)'\]\s*=", all_js))
+    missing = sorted(a for a in used if a not in defined)
+    check("화면에서 쓰는 모든 data-action 에 처리 함수가 있다", not missing,
+          "처리 함수 없음: " + ", ".join(missing))
+
     rc = json.loads((root / ".firebaserc").read_text(encoding="utf-8"))
     check(".firebaserc 기본 프로젝트가 daha-telnara-crm 이다",
           rc.get("projects", {}).get("default") == "daha-telnara-crm", ".firebaserc 확인")
