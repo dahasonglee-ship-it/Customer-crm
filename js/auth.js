@@ -49,7 +49,6 @@ const ADMIN_ONLY_ACTIONS = {
   'pol-clear-demo': '기본 정책·단가 비우기',
   'act-clear-slots': '정책·리베 비우기',
   'reset-all': '전체 데이터 초기화',
-  'start-my-store': '예시 데이터 비우기',
   'restore-json': 'JSON 불러오기(덮어쓰기)',
   'sheet-restore': '시트에서 불러오기(덮어쓰기)',
   'shared-push-first': '이 기기 자료로 시트 덮어쓰기'

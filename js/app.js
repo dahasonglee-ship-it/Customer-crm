@@ -94,9 +94,6 @@ function updateChrome(route) {
     a.classList.toggle('active', a.getAttribute('data-nav') === route);
   });
 
-  const demo = document.getElementById('demo-banner');
-  if (demo) demo.hidden = !DB.demoMode || !isAdmin();
-
   // 공용 자료를 아직 설정하지 않았을 때는 첫 화면에 준비 안내를 보여 줍니다. (설정 화면에서는 카드 안내로 대신)
   const setupBanner = document.getElementById('shared-setup-banner');
   if (setupBanner) {

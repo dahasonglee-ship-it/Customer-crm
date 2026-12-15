@@ -173,15 +173,14 @@ function refreshSheetUi() {
   try { updateSharedUi(); } catch (e) { console.warn(e); }
 }
 
-/* 예시 데이터만 들어 있는 초기 상태인지 (이때는 자동 백업을 보내지 않음) */
-function demoOnlyData() {
-  if (!DB || !DB.demoMode) return false;
+/* 매장 자료(고객·개통·상담·악세사리·일정)가 하나도 없는 상태인지 — 이때는 자동 백업을 보내지 않습니다.
+   (새 기기·새 PC에서 빈 자료로 시트를 덮어쓰지 않도록) */
+function noBusinessData() {
+  if (!DB) return true;
   const keys = ['customers', 'activations', 'changes', 'accessories', 'cards', 'reservations', 'consultations', 'events'];
   for (let i = 0; i < keys.length; i += 1) {
     const list = DB[keys[i]] || [];
-    for (let j = 0; j < list.length; j += 1) {
-      if (list[j] && list[j].demo !== true) return false;
-    }
+    if (list.length) return false;
   }
   return true;
 }
@@ -202,7 +201,7 @@ function autoSheetBackup() {
   const cfg = sheetSettings();
   if (!cfg.url) return;
   if (!cfg.auto && !cfg.shared) return;
-  if (demoOnlyData()) return;
+  if (noBusinessData()) return;
   sendSheetBackup({ toast: false });
 }
 
@@ -451,13 +450,13 @@ function pullShared(opts) {
 
     const sheetVersion = Number(res.version || 0) || 0;
     const knownVersion = Number(cfg.lastSyncVersion || 0) || 0;
-    const localUserCount = (DB && Array.isArray(DB.customers)) ? DB.customers.filter(function (c) { return c.demo !== true; }).length : 0;
-    const localOnlyDemo = typeof demoOnlyData === 'function' ? demoOnlyData() : false;
+    const localUserCount = (DB && Array.isArray(DB.customers)) ? DB.customers.length : 0;
+    const localEmpty = typeof noBusinessData === 'function' ? noBusinessData() : false;
 
     let apply = opts.force === true;
     if (!apply) {
       if (cfg.pendingLocal && localUserCount > 0) apply = false;      // 내 미전송 변경 우선
-      else if (localOnlyDemo || localUserCount === 0) apply = true;   // 처음 쓰는 직원
+      else if (localEmpty || localUserCount === 0) apply = true;   // 처음 쓰는 직원·빈 기기
       else if (!knownVersion) apply = true;                           // 이 기기에서 동기화한 적 없음 → 시트 기준
       else if (sheetVersion > knownVersion) apply = true;             // 다른 직원이 저장함
     }
@@ -495,7 +494,7 @@ function pullShared(opts) {
       saveSheetSettings({ lastStatus: 'ok', lastError: '' });
       refreshSheetUi();
       if (opts.manual) toast('시트에 아직 자료가 없습니다. 이 화면의 자료를 [지금 시트로 백업]으로 보내면 직원들이 함께 보게 됩니다.', 'ok');
-      else if (typeof demoOnlyData === 'function' && !demoOnlyData()) scheduleSheetBackup();
+      else if (typeof noBusinessData === 'function' && !noBusinessData()) scheduleSheetBackup();
       return false;
     }
     saveSheetSettings({ lastStatus: 'error', lastError: msg });
@@ -530,10 +529,9 @@ function startSharedMode() {
   const cfg = sheetSettings();
   const url = normalizeSheetUrl(cfg.url);
   if (!url) return Promise.resolve(false);
-  const localCount = (DB && Array.isArray(DB.customers))
-    ? DB.customers.filter(function (c) { return c.demo !== true; }).length : 0;
+  const localCount = (DB && Array.isArray(DB.customers)) ? DB.customers.length : 0;
 
-  // 직원이 처음 설정할 때(예시 데이터만 있음) → 시트 자료를 그대로 받습니다.
+  // 직원이 처음 설정할 때(이 기기에 고객 자료가 없음) → 시트 자료를 그대로 받습니다.
   if (localCount === 0) {
     saveSheetSettings({ shared: true, auto: true });
     refreshSheetUi();
@@ -682,12 +680,10 @@ function renderData() {
             '<div class="row"><button type="submit" class="btn primary small">저장</button><span class="muted-text">앱 상단과 사이드바에 표시됩니다.</span></div>' +
           '</form>' +
           '<div class="divider"></div>' +
-          '<div class="settings-row"><div class="sr-body"><strong>예시 데이터</strong><span>' + (DB.demoMode ? '지금은 예시 데이터로 둘러보는 중입니다.' : '내 매장 데이터로 사용 중입니다.') + '</span></div>' +
-            (DB.demoMode
-              ? (isAdmin()
-                ? '<button class="btn danger small" data-action="start-my-store">예시 데이터 비우기</button>'
-                : '<span class="badge muted">관리자만 비울 수 있습니다</span>')
-              : (DB.customers.length === 0 ? '<button class="btn small" data-action="seed-demo">예시 데이터 넣기</button>' : '<span class="badge ok">사용 중</span>')) +
+          '<div class="settings-row"><div class="sr-body"><strong>자료 시작 상태</strong><span>' + (noBusinessData()
+              ? '고객·개통·상담·악세사리·일정이 비어 있습니다. 새 기기에서도 예시 자료 없이 빈 화면으로 시작합니다. (정책·단가표·모델 출고가는 그대로 있습니다)'
+              : '내 매장 자료로 사용 중입니다. 고객 ' + DB.customers.length + '명 · 개통 ' + DB.activations.length + '건') + '</span></div>' +
+            '<span class="badge ' + (noBusinessData() ? 'info' : 'ok') + '">' + (noBusinessData() ? '빈 화면' : '사용 중') + '</span>' +
           '</div>' +
         '</div>' +
       '</section>' +
@@ -711,7 +707,7 @@ function renderData() {
               '<label class="switch"><input type="checkbox" name="sheetShared" data-change="sheet-shared"' + (cfgSheet.shared ? ' checked' : '') + '><i></i></label>' +
             '</div>' +
             '<div class="settings-row">' +
-              '<div class="sr-body"><strong>데이터 변경 시 자동 백업</strong><span>저장할 때마다 1.5초 뒤 시트로 보냅니다. (예시 데이터만 있을 때는 보내지 않습니다)</span></div>' +
+              '<div class="sr-body"><strong>데이터 변경 시 자동 백업</strong><span>저장할 때마다 1.5초 뒤 시트로 보냅니다. (자료가 하나도 없을 때는 보내지 않습니다)</span></div>' +
               '<label class="switch"><input type="checkbox" name="sheetAuto" data-change="sheet-auto"' + (cfgSheet.auto ? ' checked' : '') + '><i></i></label>' +
             '</div>' +
             '<div class="data-actions" style="margin-top:14px">' +
@@ -832,33 +828,6 @@ ACTIONS['restore-json'] = function () {
   if (!input) return;
   input.value = '';
   input.click();
-};
-ACTIONS['seed-demo'] = function () {
-  if (DB.customers.length) { toast('이미 고객 자료가 있어 예시 데이터를 넣지 않습니다.', 'error'); return; }
-  if (!confirmDo('예시 데이터를 다시 넣을까요?\n지금 화면을 둘러보는 용도로만 사용하세요.')) return;
-  const demo = seedData();
-  demo.storeName = DB.storeName || demo.storeName;
-  DB = demo;
-  persist(true);
-  renderRoute(); updateBrand();
-  toast('예시 데이터를 넣었습니다.', 'ok');
-};
-ACTIONS['start-my-store'] = function () {
-  if (!adminOnly('예시 데이터 비우기')) return;
-  if (!confirmDo('예시 데이터를 모두 지우고 내 매장을 시작할까요?\n직접 등록한 고객과 업무는 그대로 남습니다.')) return;
-  ['customers', 'activations', 'changes', 'accessories', 'cards', 'reservations', 'consultations', 'events'].forEach(function (k) {
-    DB[k] = DB[k].filter(function (x) { return x.demo !== true; });
-  });
-  const ids = {};
-  DB.customers.forEach(function (c) { ids[c.id] = true; });
-  ['activations', 'changes', 'accessories', 'cards', 'reservations', 'consultations', 'events'].forEach(function (k) {
-    DB[k] = DB[k].filter(function (x) { return !x.customerId || ids[x.customerId]; });
-  });
-  DB.demoMode = false;
-  if (DB.storeName === '예시 매장') DB.storeName = '내 매장';
-  persist(true);
-  renderRoute(); updateBrand();
-  toast('예시 데이터를 비웠습니다. 내 매장을 시작해 보세요!', 'ok');
 };
 ACTIONS['reset-all'] = function () {
   if (!adminOnly('전체 데이터 초기화')) return;
@@ -982,7 +951,7 @@ FORMS['sheet-save'] = function (form) {
     toast('구글 시트 설정을 저장했습니다.', 'ok');
   }
   if (url && shared) pullShared({});
-  else if (url && auto && !demoOnlyData()) scheduleSheetBackup();
+  else if (url && auto && !noBusinessData()) scheduleSheetBackup();
 };
 
 CHANGES['sheet-shared'] = function (el) {

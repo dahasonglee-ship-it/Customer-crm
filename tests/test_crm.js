@@ -31,6 +31,188 @@ function fakeFD(obj) {
   };
 }
 
+/* 예시(데모) 자료 — 앱 코드는 더 이상 만들지 않습니다. 테스트에서만 씁니다. */
+function demoFixture() {
+  const t = todayISO();
+  const d = function (n) { return addDays(t, n); };
+  const now = new Date().toISOString();
+
+  const customers = [
+    {
+      id: 'c1', name: '김민수', phone: '010-2345-6789', carrier: 'SKT', currentCarrier: 'SKT', prevCarrier: 'SKT', joinType: '기변',
+      family: '이서연 고객 배우자', status: '정상',
+      tags: ['VIP', '단골', '기계변경 잦음'],
+      memo: '삼성 제품을 선호하시고, 기기 변경 때 사은품(케이스·필름)을 꼭 챙겨달라고 하세요.\n전화 상담을 편하게 여기시고, 급한 건은 문자보다 전화가 빠릅니다.',
+      joinDate: '2019-03-12', birth: '1982-07-08', address: '서울 마포구',
+      deviceName: '갤럭시 S24 울트라', deviceDate: d(-25),
+      createdAt: now, updatedAt: now, demo: true
+    },
+    {
+      id: 'c2', name: '이서연', phone: '010-8877-1234', carrier: 'KT', currentCarrier: 'KT', prevCarrier: '', joinType: '010',
+      family: '김민수 고객 배우자', status: '정상',
+      tags: ['신규', '요금제 상담'],
+      memo: '가족 결합 할인을 알아보는 중이에요. 문자 안내를 선호하고, 연락은 저녁 7시 이후가 좋습니다.',
+      joinDate: d(0), birth: '1995-01-21', address: '서울 서대문구',
+      deviceName: '아이폰 16', deviceDate: d(0),
+      createdAt: now, updatedAt: now, demo: true
+    },
+    {
+      id: 'c3', name: '박준호', phone: '010-5555-4321', carrier: 'LG U+', currentCarrier: 'LG U+', prevCarrier: 'LG U+', joinType: '기변',
+      family: '', status: '이탈',
+      tags: ['장기고객', '해지방어'],
+      memo: '위약금에 민감합니다. 해지 상담 전 반드시 본인 확인 후 위약금을 다시 계산해 안내해 주세요.',
+      joinDate: '2015-08-03', birth: '1979-11-02', address: '서울 은평구',
+      deviceName: '갤럭시 Z 플립5', deviceDate: '2024-06-21',
+      createdAt: now, updatedAt: now, demo: true
+    },
+    {
+      id: 'c4', name: '최영희', phone: '010-2233-9876', carrier: 'SKT', currentCarrier: 'SKT', prevCarrier: 'KT', joinType: 'MNP',
+      family: '보호자(딸) 최하늘', status: '정상',
+      tags: ['어르신', '보호자 연락'],
+      memo: '요금제는 낮은 상품을 선호하세요. 중요한 안내는 보호자(딸)에게 함께 전달드립니다.',
+      joinDate: '2021-11-19', birth: '1954-04-17', address: '서울 강서구',
+      deviceName: '갤럭시 A54', deviceDate: d(-40),
+      createdAt: now, updatedAt: now, demo: true
+    },
+    {
+      id: 'c5', name: '정다은', phone: '010-3690-1470', carrier: 'KT', currentCarrier: 'KT', prevCarrier: 'LG U+', joinType: 'MNP',
+      family: '', status: '보관',
+      tags: ['자녀', '중고폰'],
+      memo: '중고폰은 상태가 좋은 것만 구매하세요. 예산은 30만원 이하로 생각하고 있습니다.',
+      joinDate: '2023-05-30', birth: '2001-09-14', address: '서울 용산구',
+      deviceName: '아이폰 13 미니', deviceDate: '2023-05-30',
+      createdAt: now, updatedAt: now, demo: true
+    },
+    {
+      id: 'c6', name: '한지훈', phone: '010-7777-8888', carrier: 'LG U+', currentCarrier: 'LG U+', prevCarrier: 'SKT', joinType: '기변',
+      family: '법인 담당 김도윤', status: '정상',
+      tags: ['법인', '제휴카드'],
+      memo: '법인 명의라 세금계산서가 필요합니다. 담당자와는 단체 채팅방으로 소통합니다.',
+      joinDate: '2022-01-10', birth: '1988-12-05', address: '서울 영등포구',
+      deviceName: '갤럭시 S23', deviceDate: d(-70),
+      createdAt: now, updatedAt: now, demo: true
+    }
+  ];
+
+  const activations = [
+    { id: 'a1', customerId: 'c1', type: '무선', device: '갤럭시 S24 울트라', plan: '5G 시그니처', number: '010-2345-6789', date: d(-25), status: '개통완료', memo: '기기변경 · 케이스 사은품 약속', demo: true },
+    { id: 'a2', customerId: 'c2', type: '무선', device: '아이폰 16', plan: '5G 슬림', number: '010-8877-1234', date: d(0), status: '개통완료', memo: '신규 개통 · 가족결합 상담 예정', demo: true },
+    {
+      id: 'a3', customerId: 'c6', type: '유선', wiredCustomerName: '한지훈', number: '02-777-8888', birth: '1988-12-05',
+      receivedDate: d(-12), installDate: d(-10), date: d(-8), installTime: '', accessNo: 'KT-7778888',
+      internet: '에센스 신규', wifi: 'GWH', family: '패밀리', tv: 'OTV 에센스', stb: '기가지니4',
+      contractMonths: 36, contractEnd: '', wiredRebates: [200000, 50000, 0, 0, 0], rebates: [200000, 50000, 0, 0, 0],
+      score: 5, baseScore: 5, bonusScore: 0, giftName: '상품권 5만원', giftAmount: 50000, giftBack: 0,
+      cashIn: 30000, penaltySupport: 20000, seller: '김유진', status: '개통완료',
+      device: '에센스 신규 + OTV 에센스 + 기가지니4', memo: '법인 명의 · 세금계산서 발행 · TV 결합 동판', demo: true
+    },
+    {
+      id: 'a4', customerId: 'c4', type: '유선', wiredCustomerName: '최영희', number: '02-223-9876', birth: '1954-04-17',
+      receivedDate: d(-18), installDate: d(-16), date: d(-15), accessNo: 'KT-2239876',
+      internet: '베이직 신규', wifi: '7D', family: '', tv: '', stb: '',
+      contractMonths: 36, contractEnd: '', wiredRebates: [100000, 0, 0, 0, 0], rebates: [100000, 0, 0, 0, 0],
+      score: 3, baseScore: 3, bonusScore: 0, giftName: '현금 3만원', giftAmount: 30000, giftBack: 30000,
+      cashIn: 0, penaltySupport: 0, seller: '김유진', status: '개통완료',
+      device: '베이직 신규', memo: '보호자 동의 후 개통', demo: true
+    },
+    {
+      id: 'a8', customerId: 'c2', type: '유선', wiredCustomerName: '이서연', number: '010-8877-1234', birth: '1995-01-21',
+      receivedDate: d(-1120), installDate: d(-1110), date: addYearsISO(t, -3), accessNo: 'KT-8877123',
+      internet: '베이직 약정갱신', wifi: 'BUDDY', family: '패밀리', tv: 'OTV 베이직 약정갱신', stb: '기가지니3',
+      contractMonths: 36, contractEnd: addDays(t, 45), wiredRebates: [150000, 0, 0, 0, 0], rebates: [150000, 0, 0, 0, 0],
+      score: 4, baseScore: 4, bonusScore: 0, giftName: '', giftAmount: 0, giftBack: 0,
+      cashIn: 0, penaltySupport: 0, seller: '김유진', status: '개통완료',
+      device: '베이직 약정갱신 + OTV 베이직 약정갱신 + 기가지니3', memo: '3년 약정 만료 임박 · 갱신 안내 필요', demo: true
+    },
+    {
+      id: 'a9', customerId: '', type: '유선', wiredCustomerName: '윤서연', number: '010-4444-7777', birth: '1990-12-03',
+      receivedDate: d(-2), installDate: d(2), date: '', accessNo: 'KT-4444777',
+      internet: '베이직 신규', wifi: '7D', family: '', tv: 'OTV 베이직', stb: '기가지니A',
+      contractMonths: 36, contractEnd: '', wiredRebates: [180000, 0, 0, 0, 0], rebates: [180000, 0, 0, 0, 0],
+      score: 4, baseScore: 4, bonusScore: 0, giftName: '상품권 3만원', giftAmount: 30000, giftBack: 0,
+      cashIn: 0, penaltySupport: 0, seller: '김유진', status: '미개통',
+      device: '베이직 신규 + OTV 베이직 + 기가지니A', memo: '가설 예정 · 개통일 미정', demo: true
+    },
+    { id: 'a5', customerId: 'c3', type: '무선', device: '갤럭시 Z 플립5', plan: '5G 스탠다드', number: '010-5555-4321', date: '2024-06-21', status: '개통완료', memo: '', demo: true },
+    { id: 'a6', customerId: 'c5', type: '무선', device: '아이폰 13 미니', plan: 'LTE 베이직', number: '010-3690-1470', date: '2023-05-30', status: '개통완료', memo: '중고 기기', demo: true },
+    { id: 'a7', customerId: 'c4', type: '무선', device: '갤럭시 A54', plan: '5G 슬림', number: '010-2233-9876', date: d(-40), status: '개통완료', memo: '', demo: true }
+  ];
+
+  const changes = [
+    { id: 'ch1', customerId: 'c1', kind: '대납', title: '9월 단말기 할부금 대납', amount: 150000, dueDate: d(2), status: '대기', memo: '고객 통장 입금 확인 후 처리', createdAt: now, demo: true },
+    { id: 'ch2', customerId: 'c4', kind: '대납', title: '10월 요금 대납', amount: 82000, dueDate: d(-3), status: '대기', memo: '보호자께 안내 필요', createdAt: now, demo: true },
+    { id: 'ch3', customerId: 'c2', kind: '요금제 변경', title: '5G 슬림 → 5G 베이직', amount: 0, dueDate: d(1), status: '대기', memo: '가족결합 상담 후 변경', createdAt: now, demo: true },
+    { id: 'ch4', customerId: 'c3', kind: '해지', title: '번호이동 해지 접수', amount: 0, dueDate: d(5), status: '대기', memo: '위약금 재확인 후 진행', createdAt: now, demo: true },
+    { id: 'ch5', customerId: 'c6', kind: '요금제 변경', title: '5G 프리미어 → 5G 스탠다드', amount: 0, dueDate: d(-4), status: '완료', memo: '', createdAt: now, doneAt: d(-4), demo: true },
+    { id: 'ch6', customerId: 'c5', kind: 'A/S', title: '액정 교체 접수', amount: 0, dueDate: d(-6), status: '완료', memo: '수리 완료 연락함', createdAt: now, doneAt: d(-6), demo: true }
+  ];
+
+  const accessories = [
+    { id: 'x1', customerId: 'c1', item: '갤럭시 S24 울트라 투명 케이스', price: 25000, orderDate: d(-2), status: '주문접수', memo: '색상: 클리어', createdAt: now, demo: true },
+    { id: 'x2', customerId: 'c2', item: '에어팟 프로 2세대 케이스', price: 18000, orderDate: d(0), status: '주문접수', memo: '', createdAt: now, demo: true },
+    { id: 'x3', customerId: 'c1', item: '강화유리 필름 (2매)', price: 12000, orderDate: d(-1), status: '도착완료', memo: '도착 · 전달 안내 필요', createdAt: now, demo: true },
+    { id: 'x4', customerId: 'c4', item: '보조배터리 10,000mAh', price: 29000, orderDate: d(-1), status: '도착완료', memo: '보호자께 전달 예정', createdAt: now, demo: true },
+    { id: 'x5', customerId: 'c6', item: 'USB-C 케이블 2m', price: 9000, orderDate: d(-6), status: '전달완료', memo: '', createdAt: now, demo: true }
+  ];
+
+  const cards = [
+    { id: 'cd1', customerId: 'c6', kind: '제휴카드', title: 'LG U+ 우리카드 발급 신청', date: d(-3), status: '미완료', memo: '사업자등록증 사본 확인 필요', createdAt: now, demo: true },
+    { id: 'cd2', customerId: 'c5', kind: '중고폰', title: '아이폰 13 미니 매입 견적', date: d(-5), status: '미완료', memo: '액정 상태 확인 후 견적',
+      buyPrice: 320000, settleMethod: '송금', settleAmount: 350000, createdAt: now, demo: true },
+    { id: 'cd3', customerId: 'c2', kind: '제휴카드', title: 'KT KB카드 발급', date: d(-20), status: '완료', memo: '', createdAt: now, demo: true },
+    { id: 'cd4', customerId: 'c3', kind: '중고폰', title: '갤럭시 Z 플립5 매입', date: d(-30), status: '완료', memo: '할부 잔액 수납으로 정산',
+      buyPrice: 430000, settleMethod: '할부수납', settleAmount: 560000, createdAt: now, demo: true },
+    { id: 'cd5', customerId: 'c1', kind: '중고폰', title: '아이폰 14 프로 256GB 매입', date: d(-12), status: '완료', memo: '기기 상태 A급',
+      buyPrice: 640000, settleMethod: '송금', settleAmount: 720000, createdAt: now, demo: true }
+  ];
+
+  const reservations = [
+    { id: 'r1', customerId: 'c1', date: t, time: '15:30', purpose: '기기 변경 상담', memo: 'S25 사전예약 문의', status: '예약', createdAt: now, demo: true },
+    { id: 'r2', customerId: 'c4', date: d(1), time: '11:00', purpose: '요금제 상담', memo: '보호자 동반', status: '예약', createdAt: now, demo: true },
+    { id: 'r3', customerId: 'c2', date: d(2), time: '14:00', purpose: '가족결합 상담', memo: '', status: '예약', createdAt: now, demo: true },
+    { id: 'r4', customerId: 'c5', date: d(4), time: '16:00', purpose: '중고폰 매입', memo: '기기 지참', status: '예약', createdAt: now, demo: true },
+    { id: 'r5', customerId: 'c3', date: d(-2), time: '13:00', purpose: '해지 방어 상담', memo: '위약금 안내 완료', status: '완료', createdAt: now, demo: true }
+  ];
+
+  const consultations = [
+    { id: 's1', customerId: 'c1', date: d(-25), channel: '방문', content: '갤럭시 S24 울트라 기기변경 개통. 케이스 사은품을 약속함.', nextAction: '케이스 도착하면 연락드리기', createdAt: now, demo: true },
+    { id: 's2', customerId: 'c1', date: d(-3), channel: '전화', content: '9월 할부금 대납 일정 문의. 예정일 전날 안내 요청.', nextAction: '대납 예정일 전날 문자 안내', createdAt: now, demo: true },
+    { id: 's3', customerId: 'c2', date: d(-12), channel: '방문', content: '신규 개통 (아이폰 16). 가족결합 할인에 관심.', nextAction: '가족결합 상품 비교 안내', createdAt: now, demo: true },
+    { id: 's4', customerId: 'c4', date: d(-15), channel: '전화', content: '인터넷 개통 상담. 요금제는 낮은 상품을 원하심.', nextAction: '낮은 요금제로 재안내', createdAt: now, demo: true },
+    { id: 's5', customerId: 'c3', date: d(-6), channel: '방문', content: '해지 방어 상담. 위약금에 민감해 재확인 요청.', nextAction: '본인 확인 후 위약금 재안내', createdAt: now, demo: true },
+    { id: 's6', customerId: 'c6', date: d(-8), channel: '방문', content: '법인 인터넷+TV 개통. 세금계산서 발행 요청.', nextAction: '세금계산서 발행 확인', createdAt: now, demo: true },
+    { id: 's7', customerId: 'c5', date: d(-5), channel: '문자', content: '중고폰 매입 가능 기종 문의.', nextAction: '기기 상태 확인 후 견적 안내', createdAt: now, demo: true }
+  ];
+
+  const events = [
+    { id: 'e1', date: t, time: '18:00', title: '월말 재고 정리', type: '기타', customerId: '', memo: '악세사리 재고 실사', demo: true },
+    { id: 'e2', date: d(1), time: '09:30', title: '본사 방문 (11월 실적 마감)', type: '기타', customerId: '', memo: '', demo: true },
+    { id: 'e3', date: d(3), time: '', title: '제휴카드 발급 서류 마감', type: '기타', customerId: 'c6', memo: '사업자등록증 사본 제출', demo: true },
+    { id: 'e4', date: d(-2), time: '', title: '매장 정기 점검', type: '기타', customerId: '', memo: '', demo: true },
+    { id: 'e5', date: d(5), time: '10:00', title: 'S25 사전예약 오픈', type: '개통', customerId: '', memo: '오픈 시간 확인', demo: true }
+  ];
+  return {
+    customers: customers,
+    activations: activations,
+    changes: changes,
+    accessories: accessories,
+    cards: cards,
+    reservations: reservations,
+    consultations: consultations,
+    events: events
+  };
+}
+
+/* 앱은 이제 예시 자료를 만들지 않습니다(신규 시작은 빈 화면). 화면·계산 검사에 쓰는 자료는 여기서 만듭니다. */
+function seedData() {
+  var db = emptyDB();
+  var fx = demoFixture();
+  Object.keys(fx).forEach(function (k) { db[k] = fx[k]; });
+  db.storeName = '예시 매장';
+  db.createdAt = db.updatedAt;
+  return db;
+}
+
 /* ------------------------------ 1. 도매 정책 제외 ------------------------------ */
 check('시드 정책에 도매(MBA) 정책이 없다', function () {
   var db = seedData();
@@ -446,8 +628,8 @@ check('모델 마스터: 실제 출고가를 읽고, 확인 안 된 모델은 0(
   eq(deviceListPrice('아이폰 17 프로 (AIP17P)'), 1790000);
   eq(deviceListPrice('아이폰 16e (AIP16E)'), 990000);
   eq(deviceListPrice('아이폰 17 (AIP17)'), 1450000);
-  eq(deviceListPrice('SM-A166N'), 0, 'SM-A166N 출고가 미확인');
-  ok(!modelMasterEntry('SM-A166N').listPrice, '미확인은 비움');
+  eq(deviceListPrice('SM-A166N'), 0, 'SM-A166N 은 v18에서 삭제');
+  eq(modelMasterEntry('SM-A166N'), null, 'SM-A166N 은 모델 마스터에 없음');
   ok(String(modelMasterEntry('SM-S931N').priceSource).length > 0, '출고가 출처');
 });
 check('단말기 빠른 선택 목록에 아이폰이 펫네임 (모델명) 으로 나온다', function () {
@@ -2079,7 +2261,7 @@ check('adminOnly 가드 — 비관리자는 막고 관리자는 통과', functio
 check('관리자 전용 동작 목록에 삭제·초기화·덮어쓰기가 모두 들어 있다', function () {
   ['customer-delete', 'event-delete', 'consult-delete', 'reservation-delete', 'ops-delete',
     'pol-del', 'pol-row-del', 'pol-clear-demo', 'act-clear-slots',
-    'reset-all', 'start-my-store', 'restore-json', 'sheet-restore', 'shared-push-first'
+    'reset-all', 'restore-json', 'sheet-restore', 'shared-push-first'
   ].forEach(function (k) {
     ok(ADMIN_ONLY_ACTIONS[k], k + ' 가 목록에 없습니다');
   });
@@ -2117,7 +2299,7 @@ check('비관리자 화면에는 삭제·초기화 버튼이 하나도 없다', 
   var html = renderAllScreens();
   var all = Object.keys(html).map(function (k) { return html[k]; }).join('\n');
   ['customer-delete', 'ops-delete', 'consult-delete', 'reservation-delete', 'event-delete',
-    'pol-del', 'pol-row-del', 'pol-clear-demo', 'reset-all', 'start-my-store',
+    'pol-del', 'pol-row-del', 'pol-clear-demo', 'reset-all',
     'restore-json', 'sheet-restore', 'shared-push-first', 'act-clear-slots'
   ].forEach(function (action) {
     ok(all.indexOf('data-action="' + action + '"') === -1, '비관리자 화면에 ' + action + ' 버튼이 남아 있습니다');
@@ -2133,7 +2315,7 @@ check('관리자 화면에는 삭제·초기화 버튼이 그대로 있다', fun
   var html = renderAllScreens();
   var all = Object.keys(html).map(function (k) { return html[k]; }).join('\n');
   ['customer-delete', 'ops-delete', 'consult-delete', 'event-delete',
-    'pol-del', 'pol-row-del', 'pol-clear-demo', 'reset-all', 'start-my-store',
+    'pol-del', 'pol-row-del', 'pol-clear-demo', 'reset-all',
     'restore-json', 'sheet-restore'
   ].forEach(function (action) {
     ok(all.indexOf('data-action="' + action + '"') !== -1, '관리자 화면에 ' + action + ' 버튼이 없습니다');
@@ -2233,7 +2415,6 @@ check('비관리자는 정책·단가 삭제와 초기화가 막힌다', functio
   ACTIONS['pol-row-del']({ dataset: { id: DB.unitPrices[0].id } });
   ACTIONS['pol-clear-demo']({ dataset: {} });
   ACTIONS['reset-all']({ dataset: {} });
-  ACTIONS['start-my-store']({ dataset: {} });
 
   eq(DB.policies.length, polBefore, '정책');
   eq(DB.unitPrices.length, unitBefore, '단가');
@@ -2548,4 +2729,144 @@ check('유선 약갱관리 화면이 만료 임박 카드와 이력 버튼을 �
   ok(html.indexOf('wired-renew-card') !== -1, '고객 카드');
   ok(html.indexOf('이력 쓰기') !== -1, '컨택 이력 버튼');
   ok(html.indexOf('약정만료 고객') !== -1);
+});
+
+/* ==========================================================================
+   v18 — 예시 자료 없는 첫 시작 · SM-A166N(갤럭시 A16) 삭제
+   ========================================================================== */
+check('v18 — 처음 여는 기기·브라우저는 고객·개통·상담 0건인 빈 화면으로 시작한다', function () {
+  localStorage.removeItem(STORE_KEY);
+  loadDB();
+  eq(DB.customers.length, 0, '고객');
+  eq(DB.activations.length, 0, '개통');
+  eq(DB.changes.length, 0, '변경·대납');
+  eq(DB.accessories.length, 0, '악세사리');
+  eq(DB.cards.length, 0, '제휴·중고폰');
+  eq(DB.consultations.length, 0, '상담');
+  eq(DB.reservations.length, 0, '예약');
+  eq(DB.events.length, 0, '일정');
+  eq(DB.storeName, '내 매장', '매장 이름 기본값');
+  eq(DB.version, 18, '앱 버전');
+  ok(DB.unitPrices.length > 0, '단가표는 들어 있어야 합니다');
+});
+
+check('v18 — 빈 화면으로 시작해도 정책·단가표(12월 MRA-01 37종)·모델 출고가는 그대로 있다', function () {
+  localStorage.removeItem(STORE_KEY);
+  loadDB();
+  ok(DB.policies.length >= 6, '정책 카드 ' + DB.policies.length);
+  var dec = DB.unitPrices.filter(function (r) { return r.month === '2026-12' && r.code === 'MRA-01'; });
+  eq(dec.length, 37 * 7, '12월 MRA-01 37개 모델 × 7구간');
+  ok(DB.unitPrices.some(function (r) { return r.month === '2026-11' && r.code === 'MRA-03'; }), '11월 단가표 유지');
+  eq(unitRowFor(DEC_MONTH, 'MRA-01', '90K', '갤럭시 S26 (SM-S942NK)').p010, 40000, '12월 S26 90K 010 (70,000 − 30,000)');
+  eq(deviceListPrice('갤럭시 S26 울트라 (SM-S948NK)'), 1797400, 'S26 울트라 출고가');
+  ok(Object.keys(DB.skillCriteria || {}).length >= 0, '실력지표 기준 칸 유지');
+});
+
+check('v18 — 빈 화면에서도 대시보드·고객관리·개통고객 화면이 그려진다', function () {
+  DB = emptyDB();
+  App.route = 'dashboard';
+  App.opsTab = '무선 개통'; App.opsStatus = '전체'; App.opsKind = '전체'; App.opsQuery = '';
+  App.customerFilter = '전체'; App.customerView = '전체'; App.customerListQuery = ''; App.customerMonth = null;
+  App.consultTab = '상담 이력'; App.polMonth = null; App.polCode = null; App.polSegment = null; App.polQuery = '';
+  ok(renderDashboard({}).length > 300, '대시보드');
+  ok(renderCustomers({}).length > 200, '고객관리');
+  ok(renderOps({ tab: '무선 개통' }).length > 200, '개통고객');
+  ok(renderConsult({ tab: '상담 이력' }).length > 200, '상담');
+});
+
+check('v18 — 이미 쓰던 브라우저의 예시 자료는 한 번만 비우고, 직접 넣은·고쳐 쓴 자료는 남긴다', function () {
+  var legacy = seedData();               // v17 저장 자료 (예시 고객 6명 등)
+  legacy.demoPurgeVersion = 0;           // 아직 v18 정리 전
+  var now = new Date().toISOString();
+  legacy.customers.push({ id: 'c_mine', name: '내고객', phone: '010-0000-1111', createdAt: now, updatedAt: now });
+  legacy.activations.push({
+    id: 'a_mine', customerId: 'c_mine', type: '무선', device: '갤럭시 S26 (SM-S942NK)',
+    date: '2026-12-05', status: '개통완료', rebates: [100000], createdAt: now, updatedAt: now
+  });
+  legacy.customers[0].memo = '고쳐 쓴 메모';                                  // 예시 고객을 직접 고쳐 쓴 경우
+  legacy.customers[0].updatedAt = '2026-12-10T01:00:00.000Z';
+  var polBefore = legacy.policies.length;
+  var unitBefore = legacy.unitPrices.length;
+  var mmBefore = legacy.modelMaster.length;
+
+  var m = migrate(legacy);
+
+  eq(m.customers.length, 2, '직접 넣은 고객 + 고쳐 쓴 예시 고객만 남음');
+  ok(m.customers.some(function (c) { return c.id === 'c_mine'; }), '직접 넣은 고객 유지');
+  ok(m.customers.some(function (c) { return c.id === 'c1'; }), '고쳐 쓴 예시 고객 유지');
+  ok(!m.customers.some(function (c) { return c.id === 'c2'; }), '손대지 않은 예시 고객은 삭제');
+  eq(m.activations.length, 1, '예시 개통은 지우고 내 개통만 남김');
+  eq(m.activations[0].id, 'a_mine');
+  eq(m.consultations.length, 0, '예시 상담 0건');
+  eq(m.events.length, 0, '예시 일정 0건');
+  eq(m.accessories.length, 0, '예시 악세사리 0건');
+  eq(m.reservations.length, 0, '예시 예약 0건');
+  eq(m.changes.length, 0, '예시 변경·대납 0건');
+  eq(m.cards.length, 0, '예시 제휴·중고폰 0건');
+  eq(m.storeName, '내 매장', '예시 매장 이름 → 내 매장');
+  eq(Number(m.demoPurgeVersion), 1, '한 번만 정리');
+  eq(m.policies.length, polBefore, '정책 카드는 그대로');
+  eq(m.unitPrices.length, unitBefore, '단가표는 그대로');
+  eq(m.modelMaster.length, mmBefore, '모델 마스터는 그대로');
+
+  // 두 번째로 불러도 내 자료는 그대로입니다.
+  var again = migrate(JSON.parse(JSON.stringify(m)));
+  eq(again.customers.length, 2);
+  eq(again.activations.length, 1);
+});
+
+check('v18 — SM-A166N(갤럭시 A16) 은 모델 마스터·단가표·단말기 목록에서 완전히 빠진다', function () {
+  ok(!MODEL_MASTER.some(function (x) { return modelCodeKey(x.model) === 'SM-A166N'; }), 'MODEL_MASTER 상수');
+  ok(!Object.keys(POLICY_UNIT_SEED).some(function (k) { return modelCodeKey(k) === 'SM-A166N'; }), '11월 단가 시드');
+
+  var legacy = seedData();
+  legacy.demoPurgeVersion = 1;      // 이미 예시 자료 정리가 끝난 v17 저장 자료
+  legacy.retiredModelVersion = 0;
+  legacy.modelMaster.push({ model: 'SM-A166N', petname: '갤럭시 A16', listPrice: 0, priceSource: '출고가 미확인', source: 'telnara-2026-12' });
+  legacy.unitPrices.push({
+    id: 'up-a166', month: '2026-11', code: 'MRA-03', segment: '90K', model: 'SM-A166N', petname: '갤럭시 A16',
+    p010: 235000, mnp: 225000, change: 215000, source: 'telnara-2026-11', demo: true
+  });
+  var m = migrate(legacy);
+
+  ok(!m.modelMaster.some(function (x) { return modelCodeKey(x.model) === 'SM-A166N'; }), '모델 마스터에서 삭제');
+  ok(!m.unitPrices.some(function (r) { return modelCodeKey(r.model) === 'SM-A166N'; }), '단가표에서 삭제');
+  eq(m.unitPrices.length, legacy.unitPrices.length - 1, 'A166 단가 행만 빠짐');
+  eq(Number(m.retiredModelVersion), 1, '한 번만 정리');
+  eq(unitRowFor('2026-11', 'MRA-03', '90K', '갤럭시 A16 (SM-A166N)'), null, '11월 단가 조회 안 됨');
+  eq(modelMasterEntry('갤럭시 A16'), null, '출고가 조회 안 됨');
+  eq(deviceListPrice('SM-A166N'), 0);
+
+  DB = m;
+  ok(!deviceCatalog().some(function (d) {
+    return modelCodeKey(d.model) === 'SM-A166N' || modelKey(d.petname) === modelKey('갤럭시 A16');
+  }), '단말기 선택 목록에 A166 없음');
+  var html = renderPolicies({ month: '2026-11', code: 'MRA-03', segment: '90K' });
+  ok(html.indexOf('A166') === -1 && html.indexOf('갤럭시 A16') === -1, '정책·단가 화면에도 A16 없음');
+});
+
+check('v18 — A166 으로 개통했던 과거 기록은 그대로 남는다', function () {
+  var legacy = seedData();
+  legacy.demoPurgeVersion = 1;
+  legacy.retiredModelVersion = 0;
+  legacy.activations.push({
+    id: 'a_old_a16', customerId: 'c1', type: '무선', device: '갤럭시 A16 (SM-A166N)', plan: '베이직 30GB',
+    date: '2026-11-05', status: '개통완료', rebates: [100000], demo: false
+  });
+  var m = migrate(legacy);
+  var rec = m.activations.filter(function (a) { return a.id === 'a_old_a16'; })[0];
+  ok(rec, '과거 개통 기록 유지');
+  eq(rec.device, '갤럭시 A16 (SM-A166N)', '적어 둔 단말기 이름은 그대로');
+  eq(settleOf(rec).margin, 100000 - 13300, '정산도 그대로 계산');
+});
+
+check('v18 — 설정 화면에 예시 데이터 넣기·비우기 버튼이 없다', function () {
+  loginAdmin();
+  DB = seedData();
+  var html = renderData({});
+  ok(html.indexOf('seed-demo') === -1, '예시 데이터 넣기 버튼 없음');
+  ok(html.indexOf('start-my-store') === -1, '예시 데이터 비우기 버튼 없음');
+  ok(html.indexOf('예시 데이터') === -1, '예시 데이터 안내 없음');
+  ok(html.indexOf('자료 시작 상태') !== -1, '시작 상태 안내');
+  Auth.logout();
 });

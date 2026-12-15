@@ -7,8 +7,8 @@
    · 새 버전이 배포되면 CACHE_VERSION 을 올리세요. install 에서 skipWaiting,
      activate 에서 옛 캐시 삭제 + clients.claim 으로 옛 화면이 계속 뜨는 일을 막습니다.
    ============================================================================ */
-/* v17 — 12월 MRA-01 단가표를 모델별 단일 행으로 나누고, 모델별 출고가(할부원금 기준)를 채운 버전 */
-const CACHE_VERSION = 'customer-crm-v17';
+/* v18 — 예시 자료 없이 빈 화면으로 시작하고, SM-A166N(갤럭시 A16)을 목록에서 지운 버전 */
+const CACHE_VERSION = 'customer-crm-v18';
 const CACHE_NAME = CACHE_VERSION;
 
 const APP_SHELL = [
