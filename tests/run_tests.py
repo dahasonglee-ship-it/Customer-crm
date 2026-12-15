@@ -125,8 +125,8 @@ def html_checks(root: pathlib.Path) -> list:
           'data-role-badge' in html and html.count('data-action="auth-logout"') >= 2,
           "배지·로그아웃 버튼 확인")
     sw = (root / "sw.js").read_text(encoding="utf-8")
-    check("sw.js 캐시 버전이 customer-crm-v20 이다",
-          "customer-crm-v20" in sw, "CACHE_VERSION 확인")
+    check("sw.js 캐시 버전이 customer-crm-v21 이다",
+          "customer-crm-v21" in sw, "CACHE_VERSION 확인")
     check("sw.js 가 Firebase SDK·구글 로그인 요청을 가로채지 않는다",
           "isExternalService" in sw and "gstatic" in sw, "외부 SDK 예외 확인")
     check("sw.js 가 js/skill.js 를 캐시 목록에 넣었다",
@@ -183,9 +183,146 @@ def html_checks(root: pathlib.Path) -> list:
     check("화면에서 쓰는 모든 data-action 에 처리 함수가 있다", not missing,
           "처리 함수 없음: " + ", ".join(missing))
 
+    # v21 — 백업·설정의 엑셀 내보내기 버튼
+    datajs = (root / "js" / "data.js").read_text(encoding="utf-8")
+    corejs = (root / "js" / "core.js").read_text(encoding="utf-8")
+    check("data.js 에 엑셀 내보내기 버튼(backup-excel)이 있다",
+          'data-action="backup-excel"' in datajs and "ACTIONS['backup-excel']" in datajs, "엑셀 버튼·처리 함수 확인")
+    check("엑셀 버튼 문구에 형식(.xlsx)이 드러난다",
+          "엑셀 내보내기(.xlsx)" in datajs, "버튼 문구 확인")
+    order = [datajs.find('data-action="backup-json"'), datajs.find('data-action="backup-csv"'),
+             datajs.find('data-action="backup-excel"')]
+    check("JSON · CSV · 엑셀 버튼이 같은 줄(data-actions)에 나란히 있다",
+          all(o != -1 for o in order) and order[0] < order[1] < order[2] and
+          datajs.count('data-action="backup-json"') == 1 and
+          datajs.count('data-action="backup-csv"') == 1 and
+          datajs.count('data-action="backup-excel"') == 1,
+          "버튼 위치·중복 확인: " + str(order))
+    check("엑셀 내보내기가 외부 라이브러리(CDN)를 쓰지 않는다",
+          "xlsx.full.min" not in all_code and "SheetJS" not in all_code and
+          "cdn" not in corejs.lower() and
+          all(re.match(r"https://www\.gstatic\.com/firebasejs/[\d.]+/firebase-(app|auth)-compat\.js$", s)
+              for s in re.findall(r'<script src="(https?://[^"]+)"', html)),
+          "외부 스크립트 의존 확인")
+    check("core.js 에 xlsx 생성 함수(xlsxBytes·zipStore)가 있고 앱 버전이 21이다",
+          "function xlsxBytes" in corejs and "function zipStore" in corejs and
+          "const APP_VERSION = 21;" in corejs, "core.js 확인")
+
     rc = json.loads((root / ".firebaserc").read_text(encoding="utf-8"))
     check(".firebaserc 기본 프로젝트가 daha-telnara-crm 이다",
           rc.get("projects", {}).get("default") == "daha-telnara-crm", ".firebaserc 확인")
+    return results
+
+
+
+XLSX_SHEET_ORDER = ["고객", "개통", "변경대납", "악세사리", "제휴중고폰", "상담이력",
+                   "방문예약", "달력일정", "정책", "정책단가", "모델마스터"]
+NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+
+
+def xlsx_checks(ctx) -> list:
+    """앱이 만든 .xlsx 바이트를 표준 zip 리더(zipfile)와 XML 파서로 직접 열어 봅니다.
+
+    브라우저가 내려주는 그 파일이 실제로 열리는지, 시트·머리글·값이 자료와 같은지 확인합니다.
+    (자료 값은 tests/test_crm.js 의 v21Fixture 와 맞춰져 있습니다.)
+    """
+    import io
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    results = []
+
+    def check(label, cond, detail=""):
+        results.append({"label": label, "ok": bool(cond), "error": "" if cond else detail})
+
+    def cell_values(zf, index):
+        root = ET.fromstring(zf.read("xl/worksheets/sheet%d.xml" % index))
+        rows = []
+        for row in root.findall("m:sheetData/m:row", NS):
+            cells = {}
+            for c in row.findall("m:c", NS):
+                col = "".join(ch for ch in c.get("r") if ch.isalpha())
+                if c.get("t") == "inlineStr":
+                    t = c.find("m:is/m:t", NS)
+                    cells[col] = t.text if t is not None and t.text is not None else ""
+                else:
+                    v = c.find("m:v", NS)
+                    cells[col] = float(v.text) if v is not None else ""
+            rows.append(cells)
+        return rows
+
+    try:
+        probe = json.loads(ctx.eval("__xlsxProbe"))
+    except Exception as exc:  # noqa: BLE001 - JS 실패를 그대로 보여 줍니다
+        check("파이썬이 엑셀 파일을 열어 볼 수 있다", False, str(exc))
+        return results
+
+    raw = bytes.fromhex(probe["hex"])
+    check("파이썬 3 이 엑셀 파일을 zip 으로 연다", raw[:2] == b"PK", "zip 서명 없음")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw))
+        bad = zf.testzip()
+        names = zf.namelist()
+        ok_zip = bad is None
+    except Exception as exc:  # noqa: BLE001
+        check("zip 안의 파일 16개가 CRC 까지 맞는다", False, str(exc))
+        return results
+    check("zip 안의 파일 16개가 CRC 까지 맞는다", ok_zip and len(names) == 16,
+          "CRC 오류 %s / 파일 %d개" % (bad, len(names)))
+    check("엑셀 필수 파일([Content_Types].xml · xl/workbook.xml)이 들어 있다",
+          "[Content_Types].xml" in names and "xl/workbook.xml" in names and
+          "xl/styles.xml" in names, str(names))
+    check("공유 문자열(sharedStrings) 없이 inlineStr 로 저장된다",
+          not any(n.endswith("sharedStrings.xml") for n in names), "sharedStrings 있음")
+
+    wb = ET.fromstring(zf.read("xl/workbook.xml"))
+    sheet_names = [s.get("name") for s in wb.findall("m:sheets/m:sheet", NS)]
+    check("워크시트 이름이 한글로 11개, 정해진 순서와 같다",
+          sheet_names == XLSX_SHEET_ORDER, str(sheet_names))
+
+    spec = {s["name"]: s for s in probe["sheets"]}
+    shapes = []
+    for i, name in enumerate(XLSX_SHEET_ORDER, start=1):
+        rows = cell_values(zf, i)
+        shapes.append((name, len(rows))) 
+        check("시트 '%s' 의 머리글 %d칸 · 자료 %d행" % (name, spec[name]["cols"], spec[name]["rows"]),
+              len(rows) == spec[name]["rows"] + 1 and
+              len([k for k in rows[0] if k]) == spec[name]["cols"], str(shapes[-1]))
+
+    def table(index):
+        rows = cell_values(zf, index)
+        header = {col: name for col, name in rows[0].items()}
+        return [{header.get(col, col): val for col, val in row.items()} for row in rows[1:]]
+
+    customers = table(1)
+    by_name = {r.get("고객명"): r for r in customers}
+    check("고객 시트에 박서준·윤서연이 값과 함께 들어 있다",
+          set(by_name) == {"박서준", "윤서연"}, str(list(by_name)))
+    check("전화번호가 0 으로 시작하는 글자 그대로 남는다(010-1234-5678)",
+          by_name.get("박서준", {}).get("전화번호") == "010-1234-5678",
+          str(by_name.get("박서준", {}).get("전화번호")))
+    check("고객 시트 이전통신사·개통횟수가 자료와 같다",
+          by_name.get("박서준", {}).get("이전통신사") == "KT" and
+          by_name.get("박서준", {}).get("개통횟수") == 1.0, str(by_name.get("박서준")))
+
+    acts = table(2)
+    act = [r for r in acts if r.get("ID") == "a1"][0]
+    check("개통 시트의 출고가·점수가 숫자로 들어 있다",
+          act.get("출고가") == 1155000.0 and act.get("점수") == 2.5, str(act.get("출고가")) + " / " + str(act.get("점수")))
+    check("개통 시트의 정책 칸에 정책코드+이름이 들어 있다",
+          act.get("정책") == "MRA-03 공시 30", str(act.get("정책")))
+
+    units = table(10)
+    ultra = [r for r in units if r.get("모델명") == "SM-S948NK"][0]
+    check("정책단가 시트의 010/MNP/기변 단가가 숫자로 들어 있다",
+          ultra.get("010") == 60000.0 and ultra.get("MNP") == 70000.0 and ultra.get("기변") == 80000.0,
+          str(ultra.get("010")))
+    check("정책단가의 미운영 표시가 글자로 남는다", ultra.get("미운영") == "미운영", str(ultra.get("미운영")))
+
+    models = table(11)
+    ultra_model = [r for r in models if r.get("모델명") == "SM-S948NK"][0]
+    check("모델마스터 시트의 출고가가 정확하다(1,797,400원)",
+          ultra_model.get("출고가") == 1797400.0, str(ultra_model.get("출고가")))
     return results
 
 
@@ -208,6 +345,7 @@ def main() -> int:
 
     results = json.loads(raw)
     results.extend(html_checks(ROOT))
+    results.extend(xlsx_checks(ctx))
     failed = [r for r in results if not r.get("ok")]
     for r in results:
         if r.get("ok"):

@@ -763,9 +763,11 @@ function renderData() {
             '<button class="btn primary" data-action="backup-json">JSON 백업 내보내기</button>' +
             (isAdmin() ? '<button class="btn" data-action="restore-json">JSON 불러오기</button>' : '') +
             '<button class="btn" data-action="backup-csv">고객 목록 CSV</button>' +
+            '<button class="btn primary" data-action="backup-excel">엑셀 내보내기(.xlsx)</button>' +
           '</div>' +
           '<div class="divider"></div>' +
-          '<p class="muted-text">• JSON은 모든 자료(고객·개통·대납·악세사리·상담·예약·일정)를 담습니다. 기기를 바꾸거나 다른 브라우저로 옮길 때 사용하세요.</p>' +
+          '<p class="muted-text">• <b>엑셀 내보내기(.xlsx)</b>는 지금 화면의 자료를 <b>표별 시트 11개</b>(고객·개통·변경대납·악세사리·제휴중고폰·상담이력·방문예약·달력일정·정책·정책단가·모델마스터)로 나눠 담습니다. 엑셀·한셀·구글 스프레드시트에서 바로 열리고, 전화번호는 0이 그대로 남습니다. 자료는 읽기만 하고 바뀌지 않습니다.</p>' +
+          '<p class="muted-text">• JSON은 모든 자료(고객·개통·대납·악세사리·상담·예약·일정)를 담습니다. 기기를 바꾸거나 다른 브라우저로 옮길 때(복원용) 사용하세요.</p>' +
           '<p class="muted-text">• CSV는 엑셀에서 열 수 있도록 UTF-8 BOM으로 저장됩니다. 고객 목록만 포함됩니다.</p>' +
         '</div>' +
       '</section>' +
@@ -821,6 +823,15 @@ ACTIONS['backup-csv'] = function () {
   if (!DB.customers.length) { toast('내보낼 고객이 없습니다.', 'error'); return; }
   exportCustomersCSV();
   toast('고객 목록 CSV를 내려받았습니다.', 'ok');
+};
+ACTIONS['backup-excel'] = function () {
+  try {
+    exportExcel();
+    toast('엑셀 파일(.xlsx)을 내려받았습니다.', 'ok');
+  } catch (e) {
+    console.error(e);
+    toast('엑셀 파일을 만들지 못했습니다. 잠시 뒤 다시 눌러 주세요.', 'error');
+  }
 };
 ACTIONS['restore-json'] = function () {
   if (!adminOnly('JSON 불러오기(덮어쓰기)')) return;

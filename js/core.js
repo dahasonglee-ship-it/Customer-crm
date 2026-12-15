@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 20;
+const APP_VERSION = 21;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -2362,6 +2362,501 @@ function exportCustomersCSV() {
   const lines = [headers].concat(rows).map(function (row) { return row.map(csvCell).join(','); });
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   downloadBlob(blob, '고객목록_' + todayISO() + '.csv');
+}
+
+/* ==========================================================================
+   엑셀(.xlsx) 내보내기 — 라이브러리 없이 OOXML(zip)을 직접 만듭니다.
+   · 시트(표) 11개를 워크시트로 나눠 담습니다. (구글 시트 백업과 같은 순서·열)
+   · 전화번호·날짜처럼 0으로 시작하거나 글자로 보여야 하는 값은 텍스트(문자열) 셀,
+     금액·점수는 숫자 셀로 넣습니다. (엑셀에서 합계·정렬이 됩니다)
+   · zip 은 무압축(store) 방식이라 브라우저 압축 API 없이도 오프라인·PWA에서 그대로 동작합니다.
+   · 자료는 읽기만 합니다. (DB 값을 하나도 바꾸지 않음)
+   ========================================================================== */
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/* 내보내는 표의 열 이름 — apps-script/Code.gs 의 SHEETS 와 같은 순서입니다. */
+const XLSX_SHEETS = {
+  '고객': ['ID', '고객명', '전화번호', '이전통신사', '현통신사', '가입유형', '개통횟수', '기고객·가족관계', '상태', '성향태그', '성향메모', '최근단말기', '가입일', '생년월일', '주소'],
+  '개통': [
+    'ID', '구분', '고객ID', '고객명', '단말기/상품', '요금제', '번호', '개통일', '상태', '메모',
+    '모델명', '펫네임', '가입유형', '지원금유형', '요금제구간', '출고가', '공통지원금', '추가지원금', '고객결제',
+    '할부금매장추가지원', '할부원금', '유심비', '추가대납', '리베합계', '세금', '세전마진', '총마진', '판매자', '점수', '정책',
+    '요금제유지/변경', '요금제기준일', '요금제변경가능일', '변경예정요금제', '대납송금구분', '대납송금금액',
+    '연동중고폰모델', '연동중고폰매입', '연동중고폰매출', '연동중고폰차액', '기본점수', '가점', '개통마진(세후)', '합산총마진', '개통유형',
+    '실적구분', '부가서비스', '보험', '제휴카드완료', '제휴카드완료일',
+    '동시판매고객', '연결가족', '접수일', '가설일', '접속번호', '인터넷', 'WIFI', '패밀리여부', 'TV', 'STB',
+    'TV추가단말1', 'TV추가단말2', 'TV추가단말3', 'STB추가단말1', 'STB추가단말2', 'STB추가단말3',
+    '약정기간', '약정만료일', '변경날짜', '변경상품',
+    '유선리베1', '유선리베2', '유선리베3', '유선리베4', '유선리베5', '유선점수',
+    '사은품', '사은품금액', '사은품돌려받기', '현금입금', '위약금지원'
+  ],
+  '변경대납': ['ID', '구분', '고객ID', '고객명', '제목', '금액', '예정일', '상태', '완료일', '메모'],
+  '악세사리': ['ID', '고객ID', '고객명', '품목', '금액', '주문일', '상태', '메모'],
+  '제휴중고폰': ['ID', '구분', '고객ID', '고객명', '제목', '모델', '기준일', '매입단가', '정산방식', '수납·송금금액', '상태', '메모', '연동개통ID'],
+  '상담이력': ['ID', '고객ID', '고객명', '상담일', '채널', '내용', '다음조치'],
+  '방문예약': ['ID', '고객ID', '고객명', '예약일', '시간', '목적', '상태', '메모'],
+  '달력일정': ['ID', '날짜', '시간', '제목', '구분', '고객명', '메모'],
+  '정책': ['정책코드', '정책명', '적용시작', '적용종료', '가입유형', '채널', '약정', '지원금유형', '요금제한정', '확인조건', '지급기준', '상태'],
+  '정책단가': ['적용월', '정책코드', '요금제구간', '모델명', '펫네임', '010', 'MNP', '기변', '미운영', '비고'],
+  '모델마스터': ['모델명', '펫네임', '출고가', '출고가출처', '비고']
+};
+/* 금액 열 — 엑셀에서 천 단위 쉼표로 보이게(합계·정렬 가능) */
+const XLSX_MONEY_COLS = {
+  '개통': ['출고가', '공통지원금', '추가지원금', '고객결제', '할부금매장추가지원', '할부원금', '유심비', '추가대납', '리베합계', '세금', '세전마진', '총마진',
+    '대납송금금액', '연동중고폰매입', '연동중고폰매출', '연동중고폰차액', '개통마진(세후)', '합산총마진',
+    '유선리베1', '유선리베2', '유선리베3', '유선리베4', '유선리베5', '사은품금액', '사은품돌려받기', '현금입금', '위약금지원'],
+  '변경대납': ['금액'],
+  '악세사리': ['금액'],
+  '제휴중고폰': ['매입단가', '수납·송금금액'],
+  '정책단가': ['010', 'MNP', '기변'],
+  '모델마스터': ['출고가']
+};
+/* 점수 열 — 소수(2.5점 등)가 잘리지 않게 따로 서식 */
+const XLSX_SCORE_COLS = {
+  '개통': ['점수', '기본점수', '가점', '유선점수']
+};
+
+function xlsxAmount(v) {
+  if (v === '' || v == null) return '';
+  const n = Number(v);
+  return isFinite(n) ? n : '';
+}
+
+/* 화면에 있는 지금 자료로 표 11개를 만듭니다. (DB 는 읽기만 함) */
+function xlsxTables() {
+  const customers = DB.customers || [];
+  const activations = DB.activations || [];
+  const changes = DB.changes || [];
+  const accessories = DB.accessories || [];
+  const cards = DB.cards || [];
+  const consults = DB.consultations || [];
+  const reservations = DB.reservations || [];
+  const events = DB.events || [];
+  const policies = DB.policies || [];
+  const unitPrices = DB.unitPrices || [];
+  const modelMaster = DB.modelMaster || [];
+
+  const nameById = {};
+  customers.forEach(function (c) { if (c && c.id) nameById[c.id] = c.name || ''; });
+  const actCountById = {};
+  activations.forEach(function (a) { if (a && a.customerId) actCountById[a.customerId] = (actCountById[a.customerId] || 0) + 1; });
+  const nameOf = function (id) { return id ? (nameById[id] || '고객 미지정') : '고객 미지정'; };
+  const s = function (v) { return v == null ? '' : String(v); };
+  const todayKey = todayISO();
+  const policyNameByCode = {};
+  policies.forEach(function (p) { if (p && p.code) policyNameByCode[p.code] = p.name || ''; });
+
+  const lastDevice = function (c) {
+    const list = activations.filter(function (a) { return a && a.customerId === c.id; }).sort(byDateDesc('date'));
+    if (list.length && s(list[0].device)) return s(list[0].device) + (list[0].date ? ' (' + s(list[0].date) + ')' : '');
+    if (c.deviceName) return s(c.deviceName) + (c.deviceDate ? ' (' + s(c.deviceDate) + ')' : '');
+    return '';
+  };
+
+  const rows = {};
+
+  rows['고객'] = customers.slice().sort(function (a, b) { return s(a.name).localeCompare(s(b.name), 'ko'); }).map(function (c) {
+    return [
+      s(c.id), s(c.name), formatPhone(c.phone),
+      prevCarrierOf(c), carrierOf(c), customerJoinType(c),
+      actCountById[c.id] || 0, s(c.family), s(c.status),
+      Array.isArray(c.tags) ? c.tags.join(' / ') : s(c.tags),
+      s(c.memo), lastDevice(c), s(c.joinDate), s(c.birth), s(c.address)
+    ];
+  });
+
+  rows['개통'] = activations.slice().sort(function (a, b) { return s(b.date).localeCompare(s(a.date)); }).map(function (a) {
+    const codes = Array.isArray(a.policyCodes) ? a.policyCodes : [];
+    const names = codes.map(function (code) {
+      return code ? code + (policyNameByCode[code] ? ' ' + policyNameByCode[code] : '') : '';
+    }).filter(function (v) { return !!v; });
+    const reb = wiredRebatesOf(a);
+    return [
+      s(a.id), s(a.type), s(a.customerId), s(a.wiredCustomerName) || nameOf(a.customerId),
+      s(a.device), s(a.plan), formatPhone(a.number), s(a.date), s(a.status), s(a.memo),
+      s(a.model), s(a.petname), s(a.joinType), s(a.supportType), s(a.segment),
+      xlsxAmount(a.listPrice), xlsxAmount(a.commonSupport), xlsxAmount(a.extraSupport), xlsxAmount(a.customerPay),
+      xlsxAmount(a.storeExtraInstallment), xlsxAmount(a.principal), xlsxAmount(a.usimFee), xlsxAmount(a.extraDaenap),
+      xlsxAmount(a.rebateSum), xlsxAmount(a.tax), xlsxAmount(a.marginBeforeTax), xlsxAmount(a.margin), s(a.seller), xlsxAmount(a.score),
+      names.join(' / '),
+      a.planKeep === '변경' ? '변경' : '유지', s(a.planBasis),
+      s(a.planChangeDate), s(a.planChangePlan), s(a.payKind), xlsxAmount(a.payAmount),
+      s(a.usedPhoneModel), xlsxAmount(a.usedPhoneBuy), xlsxAmount(a.usedPhoneSell),
+      xlsxAmount((Number(a.usedPhoneSell) || 0) - (Number(a.usedPhoneBuy) || 0)),
+      xlsxAmount(a.baseScore), xlsxAmount(a.bonusScore),
+      xlsxAmount(a.margin),
+      xlsxAmount((Number(a.margin) || 0) + ((Number(a.usedPhoneSell) || 0) - (Number(a.usedPhoneBuy) || 0))),
+      a.deviceKind === '2nd' ? '2nd Device' : '단말',
+      s(a.bizType || '휴대폰'),
+      Array.isArray(a.addons) ? a.addons.join(' / ') : s(a.addons),
+      s(a.insurance),
+      a.cardDone ? '완료' : '',
+      s(a.cardDoneDate),
+      s(a.simulCustomerName), s(a.customerId ? (customerFamilyOf(a.customerId)) : ''),
+      s(a.receivedDate), s(a.installDate), s(a.accessNo), s(a.internet), s(a.wifi), s(a.family),
+      s(a.tv), s(a.stb), s(a.tvAdd1), s(a.tvAdd2), s(a.tvAdd3), s(a.stbAdd1), s(a.stbAdd2), s(a.stbAdd3),
+      a.type === '유선' ? '36개월 (3년)' : '', s(a.contractEnd), s(a.changeDate), s(a.changeProduct),
+      a.type === '유선' ? xlsxAmount(reb[0]) : '', a.type === '유선' ? xlsxAmount(reb[1]) : '',
+      a.type === '유선' ? xlsxAmount(reb[2]) : '', a.type === '유선' ? xlsxAmount(reb[3]) : '',
+      a.type === '유선' ? xlsxAmount(reb[4]) : '',
+      a.type === '유선' ? xlsxAmount(a.score) : '',
+      s(a.giftName), xlsxAmount(a.giftAmount), xlsxAmount(a.giftBack), xlsxAmount(a.cashIn), xlsxAmount(a.penaltySupport)
+    ];
+  });
+
+  rows['변경대납'] = changes.slice().sort(function (a, b) { return s(b.dueDate).localeCompare(s(a.dueDate)); }).map(function (c) {
+    return [
+      s(c.id), s(c.kind), s(c.customerId), nameOf(c.customerId), s(c.title),
+      xlsxAmount(c.amount), s(c.dueDate), s(c.status), s(c.doneAt || (c.status === '완료' ? c.dueDate : '')), s(c.memo)
+    ];
+  });
+
+  rows['악세사리'] = accessories.slice().sort(function (a, b) { return s(b.orderDate).localeCompare(s(a.orderDate)); }).map(function (x) {
+    return [s(x.id), s(x.customerId), nameOf(x.customerId), s(x.item), xlsxAmount(x.price), s(x.orderDate), s(x.status), s(x.memo)];
+  });
+
+  rows['제휴중고폰'] = cards.slice().sort(function (a, b) { return s(b.date).localeCompare(s(a.date)); }).map(function (x) {
+    return [
+      s(x.id), s(x.kind), s(x.customerId), nameOf(x.customerId),
+      s(x.title), s(x.model), s(x.date),
+      xlsxAmount(x.buyPrice), s(x.settleMethod), xlsxAmount(x.settleAmount),
+      s(x.status), s(x.memo), s(x.linkedActivationId)
+    ];
+  });
+
+  rows['상담이력'] = consults.slice().sort(function (a, b) { return s(b.date).localeCompare(s(a.date)); }).map(function (x) {
+    return [s(x.id), s(x.customerId), nameOf(x.customerId), s(x.date), s(x.channel), s(x.content), s(x.nextAction)];
+  });
+
+  rows['방문예약'] = reservations.slice().sort(function (a, b) { return (s(b.date) + s(b.time)).localeCompare(s(a.date) + s(a.time)); }).map(function (x) {
+    return [s(x.id), s(x.customerId), nameOf(x.customerId), s(x.date), s(x.time), s(x.purpose), s(x.status), s(x.memo)];
+  });
+
+  rows['달력일정'] = events.slice().sort(function (a, b) { return (s(b.date) + s(b.time)).localeCompare(s(a.date) + s(a.time)); }).map(function (x) {
+    return [s(x.id), s(x.date), s(x.time), s(x.title), s(x.type), x.customerId ? nameOf(x.customerId) : '', s(x.memo)];
+  });
+
+  rows['정책'] = policies.slice().sort(function (a, b) { return (Number(a.order) || 0) - (Number(b.order) || 0); }).map(function (p) {
+    return [
+      s(p.code), s(p.name), s(p.startDate), s(p.endDate),
+      Array.isArray(p.joinTypes) ? p.joinTypes.join(' · ') : s(p.joinTypes),
+      s(p.channel), s(p.contract),
+      Array.isArray(p.supportTypes) ? p.supportTypes.join('/') : s(p.supportTypes),
+      s(p.planLimit), s(p.confirmCondition), s(p.guide),
+      p.endDate && p.endDate < todayKey ? '종료' : '사용'
+    ];
+  });
+
+  rows['정책단가'] = unitPrices.slice().sort(function (a, b) {
+    return (s(b.month) + s(a.code) + s(a.segment)).localeCompare(s(a.month) + s(b.code) + s(b.segment));
+  }).map(function (r) {
+    return [
+      s(r.month), s(r.code), s(r.segment), s(r.model), s(r.petname),
+      xlsxAmount(r.p010), xlsxAmount(r.mnp), xlsxAmount(r.change), r.disabled ? '미운영' : '', s(r.memo)
+    ];
+  });
+
+  rows['모델마스터'] = modelMaster.slice().sort(function (a, b) { return s(a.petname).localeCompare(s(b.petname), 'ko'); }).map(function (m) {
+    return [s(m.model), s(m.petname), xlsxAmount(m.listPrice), s(m.priceSource), m.listPrice ? '' : '출고가 미확인'];
+  });
+
+  return Object.keys(XLSX_SHEETS).map(function (name) {
+    return {
+      name: name,
+      header: XLSX_SHEETS[name],
+      rows: rows[name] || [],
+      money: XLSX_MONEY_COLS[name] || [],
+      score: XLSX_SCORE_COLS[name] || []
+    };
+  });
+}
+
+/* 가족·기고객 관계 — 유선 개통의 '연결가족' 칸에 씁니다. */
+function customerFamilyOf(id) {
+  const c = (DB.customers || []).find(function (x) { return x && x.id === id; });
+  return c ? String(c.family || '') : '';
+}
+
+/* ------------------------------- xlsx 유틸 ------------------------------- */
+function xlsxColName(i) {
+  let s = '';
+  let n = Number(i) || 0;
+  while (n > 0) {
+    const m = (n - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s || 'A';
+}
+function xlsxXmlText(v) {
+  return String(v == null ? '' : v)
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+/* 글자 폭(한글·한자·일본어는 두 칸) — 열 너비를 정할 때 씁니다. */
+function xlsxTextWidth(v) {
+  const s = String(v == null ? '' : v);
+  let w = 0;
+  for (let i = 0; i < s.length && w < 80; i += 1) {
+    const c = s.charCodeAt(i);
+    if (c === 10) break;
+    w += c >= 0x1100 ? 2 : 1;
+  }
+  return w;
+}
+function xlsxCellXml(ref, value, style) {
+  const st = ' s="' + (style || 0) + '"';
+  if (typeof value === 'number' && isFinite(value)) {
+    return '<c r="' + ref + '"' + st + '><v>' + value + '</v></c>';
+  }
+  const text = value == null ? '' : String(value);
+  if (!text) return '';
+  // 엑셀 셀 하나는 32,767자까지 — 넘으면 자릅니다. (파일이 열리지 않는 일 방지)
+  const safe = text.length > 32000 ? text.slice(0, 32000) + '…' : text;
+  return '<c r="' + ref + '"' + st + ' t="inlineStr"><is><t xml:space="preserve">' + xlsxXmlText(safe) + '</t></is></c>';
+}
+function xlsxSheetXml(spec) {
+  const header = spec.header;
+  const rows = spec.rows || [];
+  const width = header.length;
+  const money = {};
+  const score = {};
+  (spec.money || []).forEach(function (h) { const i = header.indexOf(h); if (i !== -1) money[i] = true; });
+  (spec.score || []).forEach(function (h) { const i = header.indexOf(h); if (i !== -1) score[i] = true; });
+
+  const widths = header.map(function (h) { return xlsxTextWidth(h); });
+  rows.slice(0, 300).forEach(function (r) {
+    for (let i = 0; i < width; i += 1) {
+      const w = xlsxTextWidth(r[i]);
+      if (w > widths[i]) widths[i] = w;
+    }
+  });
+  const cols = '<cols>' + widths.map(function (w, i) {
+    const px = Math.max(8, Math.min(40, Math.round(w * 1.15) + 2));
+    return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + px + '" customWidth="1"/>';
+  }).join('') + '</cols>';
+
+  const headRow = '<row r="1">' + header.map(function (h, i) {
+    return xlsxCellXml(xlsxColName(i + 1) + '1', h, 1);
+  }).join('') + '</row>';
+
+  const bodyRows = rows.map(function (r, ri) {
+    const rowNum = ri + 2;
+    let cells = '';
+    for (let i = 0; i < width; i += 1) {
+      const style = money[i] ? 2 : (score[i] ? 3 : 0);
+      cells += xlsxCellXml(xlsxColName(i + 1) + rowNum, r[i], style);
+    }
+    return '<row r="' + rowNum + '">' + cells + '</row>';
+  }).join('');
+
+  const lastCol = xlsxColName(width);
+  const lastRow = Math.max(1, rows.length + 1);
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<dimension ref="A1:' + lastCol + lastRow + '"/>' +
+    '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' +
+    '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>' +
+    '<sheetFormatPr defaultRowHeight="15"/>' +
+    cols +
+    '<sheetData>' + headRow + bodyRows + '</sheetData>' +
+    '<autoFilter ref="A1:' + lastCol + lastRow + '"/>' +
+    '</worksheet>';
+}
+
+function xlsxStylesXml() {
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.0#"/></numFmts>' +
+    '<fonts count="3">' +
+      '<font><sz val="11"/><name val="맑은 고딕"/><family val="2"/></font>' +
+      '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="맑은 고딕"/><family val="2"/></font>' +
+      '<font><sz val="10"/><name val="맑은 고딕"/><family val="2"/></font>' +
+    '</fonts>' +
+    '<fills count="3">' +
+      '<fill><patternFill patternType="none"/></fill>' +
+      '<fill><patternFill patternType="gray125"/></fill>' +
+      '<fill><patternFill patternType="solid"><fgColor rgb="FF1F3A8A"/><bgColor indexed="64"/></patternFill></fill>' +
+    '</fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="4">' +
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+      '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>' +
+      '<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+      '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+    '</cellXfs>' +
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+    '</styleSheet>';
+}
+
+/* xlsx 안에 들어갈 파일들 — [Content_Types].xml 부터 워크시트까지 */
+function xlsxParts(specs) {
+  const n = specs.length;
+  const parts = [];
+  let ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>';
+  let sheets = '';
+  let rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
+  specs.forEach(function (spec, i) {
+    const id = i + 1;
+    ct += '<Override PartName="/xl/worksheets/sheet' + id + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+    sheets += '<sheet name="' + xlsxXmlText(spec.name) + '" sheetId="' + id + '" r:id="rId' + id + '"/>';
+    rels += '<Relationship Id="rId' + id + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + id + '.xml"/>';
+    parts.push({ name: 'xl/worksheets/sheet' + id + '.xml', data: xlsxSheetXml(spec) });
+  });
+  ct += '</Types>';
+  rels += '<Relationship Id="rId' + (n + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>';
+  rels += '</Relationships>';
+
+  const workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<sheets>' + sheets + '</sheets></workbook>';
+  const rootRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+    '</Relationships>';
+
+  return [
+    { name: '[Content_Types].xml', data: ct },
+    { name: '_rels/.rels', data: rootRels },
+    { name: 'xl/workbook.xml', data: workbook },
+    { name: 'xl/_rels/workbook.xml.rels', data: rels },
+    { name: 'xl/styles.xml', data: xlsxStylesXml() }
+  ].concat(parts);
+}
+
+/* 문자열 → UTF-8 바이트 (TextEncoder 없이 동작) */
+function utf8Bytes(str) {
+  const s = String(str == null ? '' : str);
+  let len = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) len += 1;
+    else if (c < 0x800) len += 2;
+    else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length && s.charCodeAt(i + 1) >= 0xDC00 && s.charCodeAt(i + 1) <= 0xDFFF) { len += 4; i += 1; }
+    else len += 3;
+  }
+  const out = new Uint8Array(len);
+  let p = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    let c = s.charCodeAt(i);
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length) {
+      const c2 = s.charCodeAt(i + 1);
+      if (c2 >= 0xDC00 && c2 <= 0xDFFF) { c = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00); i += 1; }
+    }
+    if (c < 0x80) out[p++] = c;
+    else if (c < 0x800) { out[p++] = 0xC0 | (c >> 6); out[p++] = 0x80 | (c & 0x3F); }
+    else if (c < 0x10000) { out[p++] = 0xE0 | (c >> 12); out[p++] = 0x80 | ((c >> 6) & 0x3F); out[p++] = 0x80 | (c & 0x3F); }
+    else { out[p++] = 0xF0 | (c >> 18); out[p++] = 0x80 | ((c >> 12) & 0x3F); out[p++] = 0x80 | ((c >> 6) & 0x3F); out[p++] = 0x80 | (c & 0x3F); }
+  }
+  return out;
+}
+
+let xlsxCrcTable = null;
+function crc32Of(bytes) {
+  if (!xlsxCrcTable) {
+    xlsxCrcTable = [];
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) c = c & 1 ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      xlsxCrcTable[n] = c >>> 0;
+    }
+  }
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i += 1) crc = xlsxCrcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+/* zip 만들기 — 압축 없이(store) 담습니다. 브라우저 압축 API 가 없어도 됩니다. */
+function zipStore(entries) {
+  const now = new Date();
+  const dosTime = (((now.getHours() & 0x1F) << 11) | ((now.getMinutes() & 0x3F) << 5) | (Math.floor(now.getSeconds() / 2) & 0x1F)) & 0xFFFF;
+  const dosDate = ((((now.getFullYear() - 1980) & 0x7F) << 9) | (((now.getMonth() + 1) & 0x0F) << 5) | (now.getDate() & 0x1F)) & 0xFFFF;
+  const FLAGS = 0x0800; // 파일 이름 UTF-8
+  const list = entries.map(function (e) {
+    return { name: utf8Bytes(e.name), data: utf8Bytes(e.data), crc: 0 };
+  });
+  let localSize = 0;
+  let cdSize = 0;
+  list.forEach(function (e) {
+    e.crc = crc32Of(e.data);
+    localSize += 30 + e.name.length + e.data.length;
+    cdSize += 46 + e.name.length;
+  });
+  const out = new Uint8Array(localSize + cdSize + 22);
+  const u16 = function (off, v) { out[off] = v & 0xFF; out[off + 1] = (v >>> 8) & 0xFF; };
+  const u32 = function (off, v) { out[off] = v & 0xFF; out[off + 1] = (v >>> 8) & 0xFF; out[off + 2] = (v >>> 16) & 0xFF; out[off + 3] = (v >>> 24) & 0xFF; };
+
+  let off = 0;
+  const offsets = [];
+  list.forEach(function (e) {
+    offsets.push(off);
+    u32(off, 0x04034B50);
+    u16(off + 4, 20);
+    u16(off + 6, FLAGS);
+    u16(off + 8, 0);
+    u16(off + 10, dosTime);
+    u16(off + 12, dosDate);
+    u32(off + 14, e.crc);
+    u32(off + 18, e.data.length);
+    u32(off + 22, e.data.length);
+    u16(off + 26, e.name.length);
+    u16(off + 28, 0);
+    off += 30;
+    out.set(e.name, off); off += e.name.length;
+    out.set(e.data, off); off += e.data.length;
+  });
+
+  const cdStart = off;
+  list.forEach(function (e, i) {
+    u32(off, 0x02014B50);
+    u16(off + 4, 20);
+    u16(off + 6, 20);
+    u16(off + 8, FLAGS);
+    u16(off + 10, 0);
+    u16(off + 12, dosTime);
+    u16(off + 14, dosDate);
+    u32(off + 16, e.crc);
+    u32(off + 20, e.data.length);
+    u32(off + 24, e.data.length);
+    u16(off + 28, e.name.length);
+    u16(off + 30, 0);
+    u16(off + 32, 0);
+    u16(off + 34, 0);
+    u16(off + 36, 0);
+    u32(off + 38, 0);
+    u32(off + 42, offsets[i]);
+    off += 46;
+    out.set(e.name, off); off += e.name.length;
+  });
+
+  u32(off, 0x06054B50);
+  u16(off + 4, 0);
+  u16(off + 6, 0);
+  u16(off + 8, list.length);
+  u16(off + 10, list.length);
+  u32(off + 12, off - cdStart);
+  u32(off + 16, cdStart);
+  u16(off + 20, 0);
+  return out;
+}
+
+/* 표 11개 → .xlsx 파일 바이트 */
+function xlsxBytes() {
+  return zipStore(xlsxParts(xlsxTables()));
+}
+function exportExcel() {
+  const bytes = xlsxBytes();
+  downloadBlob(new Blob([bytes], { type: XLSX_MIME }), 'CRM자료_' + todayISO() + '.xlsx');
+  return bytes.length;
 }
 
 /* -------------------------------- 공용 폼 조각 -------------------------------- */

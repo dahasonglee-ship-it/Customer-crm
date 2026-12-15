@@ -3163,3 +3163,207 @@ check('v20 — 자동 채운 행이 개통 등록 계산에 그대로 붙는다 
   ok(recos.some(function (r) { return r.row.id === byModel.id && r.amount === 45000; }), '개통 등록 정책 추천에 단가가 잡힌다');
   Auth.logout();
 });
+
+/* ==========================================================================
+   v21 — 엑셀(.xlsx) 내보내기
+   · 표 11개가 시트로 나뉘는지, 값·글자/숫자 구분이 자료와 같은지
+   · 라이브러리 없이 만든 zip 구조(서명·엔트리·CRC)가 맞는지
+   · 자료가 비어 있어도 파일이 열리는 모양으로 만들어지는지
+   ========================================================================== */
+function u16le(b, o) { return (b[o] | (b[o + 1] << 8)) & 0xFFFF; }
+function u32le(b, o) { return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0; }
+/* 표와 다른 방식(비트 단위)으로 계산한 CRC — 두 계산이 같은지 확인할 때 씁니다. */
+function crcSlow(bytes) {
+  var crc = 0xFFFFFFFF;
+  for (var i = 0; i < bytes.length; i += 1) {
+    crc = (crc ^ bytes[i]) >>> 0;
+    for (var k = 0; k < 8; k += 1) crc = ((crc >>> 1) ^ (0xEDB88320 & (-(crc & 1)))) >>> 0;
+  }
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+function v21Fixture() {
+  DB = blankDB();
+  DB.storeName = '관보 통신';
+  DB.customers = [
+    { id: 'c1', name: '박서준', phone: '01012345678', currentCarrier: 'SKT', prevCarrier: 'KT', joinType: 'MNP',
+      family: '윤서연 고객 배우자', status: '정상', tags: ['VIP', '단골'], memo: '오전 연락 선호',
+      joinDate: '2020-05-01', birth: '1988-01-02', address: '충북 증평군' },
+    { id: 'c2', name: '윤서연', phone: '010-8877-1234', currentCarrier: 'KT', status: '정상', tags: [], memo: '', joinDate: '2026-12-15' }
+  ];
+  DB.activations = [
+    { id: 'a1', type: '무선', customerId: 'c1', device: '갤럭시 S26 (SM-S942N)', plan: '5G 슬림', number: '010-1234-5678',
+      date: '2026-12-10', status: '개통완료', model: 'SM-S942N', petname: '갤럭시 S26', joinType: 'MNP', supportType: '공시',
+      segment: '90K', listPrice: 1155000, commonSupport: 500000, extraSupport: 100000, customerPay: 555000,
+      principal: 555000, usimFee: 0, extraDaenap: 0, rebateSum: 550000, tax: 73150, marginBeforeTax: 476850,
+      margin: 476850, seller: '관보', score: 2.5, policyCodes: ['MRA-03'], planKeep: '변경', planBasis: '124',
+      planChangeDate: '2027-04-13', planChangePlan: '5G 레귤러', payKind: '송금', payAmount: 30000,
+      usedPhoneModel: '아이폰 14', usedPhoneBuy: 300000, usedPhoneSell: 450000, baseScore: 2.5, bonusScore: 0.5,
+      deviceKind: '1st', bizType: '휴대폰', addons: ['보험'], insurance: '보험', cardDone: true, cardDoneDate: '2026-12-11' },
+    { id: 'a2', type: '유선', customerId: 'c2', wiredCustomerName: '윤서연', number: '010-8877-1234', date: '2026-12-12',
+      status: '개통완료', receivedDate: '2026-12-09', installDate: '2026-12-12', accessNo: '123456789',
+      internet: '베이직 신규', wifi: 'GWH', family: '패밀리', tv: 'OTV 베이직', stb: '기가지니4',
+      contractEnd: '2029-12-12', wiredRebates: [100000, 50000, 30000, 0, 0], score: 7.5,
+      giftName: '상품권', giftAmount: 50000, giftBack: 50000, cashIn: 20000, penaltySupport: 0, margin: 138000 }
+  ];
+  DB.changes = [{ id: 'ch1', kind: '대납', customerId: 'c1', title: '12월 대납', amount: 66000, dueDate: '2026-12-20', status: '대기', memo: '' }];
+  DB.accessories = [{ id: 'ac1', customerId: 'c1', item: '케이스', price: 15000, orderDate: '2026-12-14', status: '주문접수', memo: '검정' }];
+  DB.cards = [{ id: 'cd1', kind: '중고폰', customerId: 'c2', title: '아이폰 13 매입', model: '아이폰 13', date: '2026-12-13', buyPrice: 250000, settleMethod: '송금', settleAmount: 350000, status: '완료', linkedActivationId: 'a2' }];
+  DB.consultations = [{ id: 's1', customerId: 'c1', date: '2026-12-08', channel: '방문', content: '기변 상담', nextAction: '단가 확인' }];
+  DB.reservations = [{ id: 'r1', customerId: 'c2', date: '2026-12-16', time: '14:00', purpose: '개통', status: '예약', memo: '' }];
+  DB.events = [{ id: 'e1', date: '2026-12-20', time: '10:00', title: '요금제 변경 가능', type: '변경가능', customerId: 'c1', memo: '' }];
+  DB.policies = [{ code: 'MRA-03', name: '공시 30', startDate: '2026-12-01', endDate: '2026-12-31', joinTypes: ['010', 'MNP', '기변'], channel: '소매', contract: '24', supportTypes: ['공시'], planLimit: '', confirmCondition: '조건', guide: '안내', order: 1 }];
+  DB.unitPrices = [
+    { id: 'u1', month: '2026-12', code: 'MRA-03', segment: '90K', model: 'SM-S942N', petname: '갤럭시 S26', p010: 55000, mnp: 65000, change: 75000, disabled: false, memo: '' },
+    { id: 'u2', month: '2026-12', code: 'MRA-03', segment: '90K', model: 'SM-S948NK', petname: '갤럭시 S26 울트라', p010: 60000, mnp: 70000, change: 80000, disabled: true, memo: '미운영' }
+  ];
+  DB.modelMaster = [
+    { model: 'SM-S942N', petname: '갤럭시 S26', listPrice: 1155000, priceSource: '삼성전자' },
+    { model: 'SM-S948NK', petname: '갤럭시 S26 울트라', listPrice: 1797400, priceSource: '' }
+  ];
+  return DB;
+}
+
+check('v21 — 엑셀은 표 11개를 정해진 순서의 워크시트로 만든다', function () {
+  v21Fixture();
+  var specs = xlsxTables();
+  eq(specs.length, 11, '시트 수');
+  eq(specs.map(function (s) { return s.name; }).join(','),
+    '고객,개통,변경대납,악세사리,제휴중고폰,상담이력,방문예약,달력일정,정책,정책단가,모델마스터');
+  specs.forEach(function (s) {
+    ok(s.header.length > 0, s.name + ' 머리글');
+    s.rows.forEach(function (r, i) {
+      eq(r.length, s.header.length, s.name + ' ' + (i + 2) + '행 열 수');
+    });
+  });
+  eq(specs[0].rows.length, 2, '고객 2명');
+  eq(specs[1].rows.length, 2, '개통 2건');
+  eq(specs[9].rows.length, 2, '정책단가 2행');
+});
+
+check('v21 — 엑셀 값이 화면 자료와 같다 (전화번호 010 그대로 · 금액은 숫자)', function () {
+  v21Fixture();
+  var t = xlsxTables();
+  var cust = t[0];
+  var iName = cust.header.indexOf('고객명');
+  var iPhone = cust.header.indexOf('전화번호');
+  var iPrev = cust.header.indexOf('이전통신사');
+  var iCount = cust.header.indexOf('개통횟수');
+  var iLast = cust.header.indexOf('최근단말기');
+  eq(cust.rows[0][iName], '박서준', '고객명');
+  eq(cust.rows[0][iPhone], '010-1234-5678', '전화번호(0 유지)');
+  eq(cust.rows[0][iPrev], 'KT', '이전 통신사');
+  eq(cust.rows[0][iCount], 1, '개통횟수');
+  eq(cust.rows[0][iLast], '갤럭시 S26 (SM-S942N) (2026-12-10)', '최근 단말기');
+  eq(cust.rows[1][iLast], '', '유선만 있는 고객은 최근 단말기 빈칸');
+
+  var act = t[1];
+  var row = act.rows.filter(function (r) { return r[0] === 'a1'; })[0];
+  var row2 = act.rows.filter(function (r) { return r[0] === 'a2'; })[0];
+  eq(row[act.header.indexOf('출고가')], 1155000, '출고가');
+  eq(typeof row[act.header.indexOf('출고가')], 'number', '출고가는 숫자');
+  eq(row[act.header.indexOf('번호')], '010-1234-5678', '개통 번호 텍스트');
+  eq(row[act.header.indexOf('점수')], 2.5, '점수');
+  eq(row[act.header.indexOf('정책')], 'MRA-03 공시 30', '정책 이름');
+  eq(row[act.header.indexOf('유선리베1')], '', '무선 건의 유선리베는 빈칸');
+  eq(row2[act.header.indexOf('유선리베1')], 100000, '유선리베1');
+  eq(row2[act.header.indexOf('유선리베5')], 0, '유선리베5(0원 그대로)');
+  eq(row2[act.header.indexOf('약정기간')], '36개월 (3년)', '유선 약정');
+
+  var unit = t[9];
+  var u = unit.rows.filter(function (r) { return r[0] === '2026-12' && r[3] === 'SM-S948NK'; })[0];
+  eq(u[unit.header.indexOf('010')], 60000, '정책단가 010');
+  eq(u[unit.header.indexOf('미운영')], '미운영', '미운영 표시');
+});
+
+check('v21 — 시트 XML: 전화번호는 텍스트 셀, 금액·점수는 숫자 셀 + 서식', function () {
+  v21Fixture();
+  var specs = xlsxTables();
+  var xml = xlsxSheetXml(specs[0]);
+  ok(xml.indexOf('<c r="C2" s="0" t="inlineStr"><is><t xml:space="preserve">010-1234-5678</t></is></c>') !== -1, '전화번호 텍스트 셀');
+  ok(xml.indexOf('<c r="G2" s="0"><v>1</v></c>') !== -1, '개통횟수 숫자 셀');
+  ok(xml.indexOf('state="frozen"') !== -1, '머리글 고정');
+  ok(xml.indexOf('<autoFilter ref="A1:O3"/>') !== -1, '자동 필터');
+  var act = xlsxSheetXml(specs[1]);
+  ok(act.indexOf('s="2"') !== -1, '금액 셀 서식(천 단위)');
+  ok(act.indexOf('s="3"') !== -1, '점수 셀 서식(소수)');
+  ok(act.indexOf('<sheet name="개통"') === -1, '시트 XML 에 워크북 내용 없음');
+  var wb = xlsxParts(specs)[2];
+  eq(wb.name, 'xl/workbook.xml');
+  ok(wb.data.indexOf('<sheet name="고객" sheetId="1" r:id="rId1"/>') !== -1, '워크북 시트 이름(한글)');
+  ok(wb.data.indexOf('<sheet name="모델마스터" sheetId="11" r:id="rId11"/>') !== -1, '워크북 마지막 시트');
+});
+
+check('v21 — .xlsx 는 표준 zip(PK) 구조이고 엔트리 수·CRC 가 맞는다', function () {
+  v21Fixture();
+  var parts = xlsxParts(xlsxTables());
+  var bytes = xlsxBytes();
+  eq(bytes[0], 0x50, 'P');
+  eq(bytes[1], 0x4B, 'K');
+  eq(bytes[2], 3, 'zip 버전');
+  eq(bytes[3], 4, 'zip 버전');
+  var eocd = bytes.length - 22;
+  eq(u32le(bytes, eocd), 0x06054B50, 'EOCD 서명');
+  eq(u16le(bytes, eocd + 10), parts.length, '엔트리 수');
+  eq(parts.length, 16, '엔트리 수 16 (기본 5 + 시트 11)');
+  var nameLen = u16le(bytes, 26);
+  var dataLen = u32le(bytes, 18);
+  var data = bytes.subarray(30 + nameLen, 30 + nameLen + dataLen);
+  eq(u32le(bytes, 14), crcSlow(data), '로컬 헤더 CRC');
+  var nm = '';
+  for (var i = 0; i < nameLen; i += 1) nm += String.fromCharCode(bytes[30 + i]);
+  eq(nm, '[Content_Types].xml', '첫 엔트리 이름');
+  ok(u32le(bytes, eocd + 12) > 0, '중앙 디렉터리 크기');
+});
+
+check('v21 — UTF-8·CRC32 계산이 표준값과 맞는다', function () {
+  eq(crc32Of(utf8Bytes('123456789')), 0xCBF43926, 'CRC32 표준값');
+  eq(crcSlow(utf8Bytes('123456789')), crc32Of(utf8Bytes('123456789')), '표와 비트 계산 일치');
+  eq(utf8Bytes('가').length, 3, '한글 3바이트');
+  eq(utf8Bytes('A').length, 1, '영문 1바이트');
+  eq(utf8Bytes('😀').length, 4, '이모지 4바이트(서로게이트)');
+});
+
+check('v21 — 자료가 하나도 없어도 시트 11개(머리글만) 파일이 만들어진다', function () {
+  DB = blankDB();
+  var specs = xlsxTables();
+  eq(specs.length, 11, '시트 수');
+  specs.forEach(function (s) { eq(s.rows.length, 0, s.name + ' 빈 표'); });
+  var bytes = xlsxBytes();
+  ok(bytes.length > 2000, '빈 자료 파일 크기');
+  var xml = xlsxSheetXml(specs[0]);
+  ok(xml.indexOf('<row r="1">') !== -1, '머리글 행 있음');
+  ok(xml.indexOf('<row r="2">') === -1, '자료 행 없음');
+  ok(xml.indexOf('<dimension ref="A1:O1"/>') !== -1, '차원 A1:O1');
+});
+
+check('v21 — 메모의 &·<·줄바꿈이 XML에서 깨지지 않는다', function () {
+  DB = blankDB();
+  DB.customers = [{ id: 'c9', name: 'A&B <고객>', phone: '01000000000', status: '정상', memo: '줄1\n줄2 & "인용"' }];
+  var xml = xlsxSheetXml(xlsxTables()[0]);
+  ok(xml.indexOf('A&amp;B &lt;고객&gt;') !== -1, '이름 이스케이프');
+  ok(xml.indexOf('줄1\n줄2 &amp; &quot;인용&quot;') !== -1, '메모 이스케이프');
+  ok(xml.indexOf('A&B <고객>') === -1, '원문 태그가 그대로 남지 않음');
+  eq(xlsxTables()[0].rows[0][2], '010-0000-0000', '전화번호 형식');
+});
+
+check('v21 — 엑셀을 만들어도 저장된 자료는 하나도 바뀌지 않는다', function () {
+  v21Fixture();
+  var before = JSON.stringify(DB);
+  exportExcel();
+  eq(JSON.stringify(DB), before, 'DB 불변');
+});
+
+/* 파이썬(zipfile·XML) 검증용 — 실제 파일 바이트를 hex 로 남깁니다. */
+var __xlsxProbe = '';
+check('v21 — (준비) 파이썬이 열어 볼 엑셀 파일을 만든다', function () {
+  v21Fixture();
+  var bytes = xlsxBytes();
+  var hx = '';
+  for (var i = 0; i < bytes.length; i += 1) hx += ('0' + bytes[i].toString(16)).slice(-2);
+  __xlsxProbe = JSON.stringify({
+    hex: hx,
+    sheets: xlsxTables().map(function (s) { return { name: s.name, cols: s.header.length, rows: s.rows.length }; })
+  });
+  ok(hx.length > 2000, 'hex 길이');
+});
