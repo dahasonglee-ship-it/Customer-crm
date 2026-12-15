@@ -208,8 +208,10 @@ function unitTableHtml() {
   }
   const body = rows.map(function (r) {
     const memo = String(r.memo || '');
+    const hint = unitMatchHintHtml(r);
     return '<tr' + (r.disabled ? ' class="row-done"' : (memo ? ' class="row-warn"' : '')) + '>' +
-      '<td data-label="모델명"><input class="in-cell" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="model" value="' + esc(r.model || '') + '" placeholder="예) SM-S942N" aria-label="모델명"></td>' +
+      '<td data-label="모델명"><input class="in-cell" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="model" value="' + esc(r.model || '') + '" placeholder="예) SM-S942N" aria-label="모델명">' +
+        (hint ? '<div class="unit-match-hint">' + hint + '</div>' : '') + '</td>' +
       '<td data-label="펫네임"><input class="in-cell" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="petname" value="' + esc(r.petname || '') + '" placeholder="예) 갤럭시 S26" aria-label="펫네임"></td>' +
       '<td data-label="010"><input class="in-cell num" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="p010" value="' + esc(r.p010 === 0 || r.p010 ? r.p010 : '') + '" inputmode="numeric" aria-label="010 단가"></td>' +
       '<td data-label="MNP"><input class="in-cell num" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="mnp" value="' + esc(r.mnp === 0 || r.mnp ? r.mnp : '') + '" inputmode="numeric" aria-label="MNP 단가"></td>' +
@@ -244,6 +246,95 @@ function refreshUnitTable() {
   if (host) host.innerHTML = unitTableHtml();
   const note = document.getElementById('unit-foot-note');
   if (note) note.textContent = unitFootNote();
+}
+
+/* -------------------- 펫네임 ↔ 모델명 자동 채움 (v20) -------------------- */
+/* 확정되지 않은(여러 기기가 맞는) 행에 보여 줄 안내 — 비고 칸이 아니라 모델명 칸 아래에 붙입니다. */
+function unitMatchHintHtml(row) {
+  const h = row && App.polMatchHints ? App.polMatchHints[row.id] : null;
+  if (!h || !Array.isArray(h.options) || !h.options.length) return '';
+  return '<span class="unit-match-msg">여러 기기가 맞습니다 — 골라 주세요</span>' +
+    h.options.map(function (o, i) {
+      return '<button type="button" class="btn ghost small" data-action="pol-pick-device" data-id="' + esc(row.id) + '" data-index="' + i + '">' +
+        esc(deviceLabel(o.petname, o.model)) + '</button>';
+    }).join('');
+}
+
+/*
+ * 인라인 칸에 친 글자로 기기가 확정되면 반대쪽 칸을 그 기기에 맞춰 줍니다.
+ *   · 확정되면 채우고, 애매하면 덮어쓰지 않고 안내만, 못 찾으면 조용히 둡니다.
+ *   · 친 칸의 글자는 그대로 두고, 반대쪽 칸만 맞춥니다.
+ *   · 칸을 잘못 골라 친 경우(펫네임을 모델명 칸에, 모델명을 펫네임 칸에)에는
+ *     그 글자가 있어야 할 칸으로 옮기고 나머지 칸도 채웁니다.
+ */
+function autoFillUnitRow(row, field) {
+  const typed = String(row[field] || '').trim();
+  if (!App.polMatchHints) App.polMatchHints = {};
+  if (!typed) { delete App.polMatchHints[row.id]; return false; }
+  const res = resolveDeviceText(typed, DB, row.id);
+  if (!res) { delete App.polMatchHints[row.id]; return false; }
+  if (res.ambiguous) {
+    App.polMatchHints[row.id] = { field: field, text: typed, options: res.options };
+    return false;
+  }
+  delete App.polMatchHints[row.id];
+  const parsed = parseDeviceLabel(typed);
+  const typedModel = String(parsed.model || '').trim();
+  const typedPetname = String(parsed.petname || '').trim();
+  const isCode = !!(typedModel && !typedPetname);
+  const isName = !!(typedPetname && !typedModel);
+  const code = deviceModelSpelling(res.device, row.month, DB, row.id);
+  const name = String(res.petname || '').trim();
+  let nextModel = String(row.model || '').trim();
+  let nextPetname = String(row.petname || '').trim();
+  if (typedModel && typedPetname) {
+    // '갤럭시 S26 (SM-S942NK)' 처럼 둘 다 적힌 경우
+    nextModel = typedModel;
+    nextPetname = typedPetname;
+  } else if (isCode) {
+    nextModel = typed;
+    if (name) nextPetname = name;
+  } else if (isName) {
+    nextPetname = name || typed;
+    if (code) nextModel = code;
+  } else if (field === 'model') {
+    if (name) nextPetname = name;
+  } else if (code) {
+    nextModel = code;
+  }
+  let changed = false;
+  if (nextModel !== String(row.model || '').trim()) { row.model = nextModel; changed = true; }
+  if (nextPetname !== String(row.petname || '').trim()) { row.petname = nextPetname; changed = true; }
+  if (!changed) return false;
+  row.demo = false;
+  row.updatedAt = new Date().toISOString();
+  return true;
+}
+
+/* 표를 다시 그리지 않고 그 행만 고쳐 씁니다. (Tab/Enter 로 계속 입력하던 자리를 잃지 않게) */
+function paintUnitRowMatch(row, el) {
+  if (!row || !el || typeof el.closest !== 'function') return;
+  let tr = null;
+  try { tr = el.closest('tr'); } catch (e) { tr = null; }
+  if (!tr || typeof tr.querySelector !== 'function') return;
+  ['model', 'petname'].forEach(function (f) {
+    const inp = tr.querySelector('input[data-field="' + f + '"]');
+    if (inp && inp !== el) inp.value = String(row[f] == null ? '' : row[f]);
+  });
+  let box = tr.querySelector('.unit-match-hint');
+  const html = unitMatchHintHtml(row);
+  if (!html) {
+    if (box && box.parentNode) box.parentNode.removeChild(box);
+    return;
+  }
+  if (!box) {
+    const cell = tr.querySelector('td[data-label="모델명"]');
+    if (!cell) return;
+    box = document.createElement('div');
+    box.className = 'unit-match-hint';
+    cell.appendChild(box);
+  }
+  box.innerHTML = html;
 }
 
 /* ------------------------------ 월별 이력 표 ------------------------------ */
@@ -481,12 +572,37 @@ CHANGES['pol-unit'] = function (el) {
   else row[field] = amountNum(el.value);
   row.demo = false;
   row.updatedAt = new Date().toISOString();
+  // 모델명·펫네임은 서로 따라 들어오게 합니다. (v20)
+  let filled = false;
+  if (field === 'model' || field === 'petname') filled = autoFillUnitRow(row, field);
   persist(true);
+  if (field === 'model' || field === 'petname') paintUnitRowMatch(row, el);
   const note = document.getElementById('pol-autosave');
   if (note) {
     const d = new Date();
     note.textContent = '저장됨 ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   }
+  if (filled) {
+    toast((field === 'model' ? '펫네임' : '모델명') + ' 자동 입력 · ' + String(row[field === 'model' ? 'petname' : 'model'] || ''), 'ok');
+  }
+};
+
+/* 애매한 입력에서 목록 중 하나를 골라 그 기기로 맞춥니다. */
+ACTIONS['pol-pick-device'] = function (el) {
+  const id = el.dataset.id;
+  const idx = Number(el.dataset.index) || 0;
+  const row = (DB.unitPrices || []).find(function (r) { return r.id === id; });
+  const h = App.polMatchHints ? App.polMatchHints[id] : null;
+  if (!row || !h || !Array.isArray(h.options) || !h.options[idx]) return;
+  const dev = h.options[idx];
+  row.model = deviceModelSpelling(dev, row.month, DB) || String(dev.model || '');
+  row.petname = String(dev.petname || '');
+  row.demo = false;
+  row.updatedAt = new Date().toISOString();
+  delete App.polMatchHints[id];
+  persist(true);
+  refreshUnitTable();
+  toast('기기를 골랐습니다 · ' + deviceLabel(row.petname, row.model), 'ok');
 };
 
 ACTIONS['pol-add-row'] = function (el) {
@@ -509,6 +625,7 @@ ACTIONS['pol-row-del'] = function (el) {
   if (!adminOnly('단가 행 삭제')) return;
   const id = el.dataset.id;
   DB.unitPrices = DB.unitPrices.filter(function (r) { return r.id !== id; });
+  if (App.polMatchHints) delete App.polMatchHints[id];
   persist(true);
   refreshUnitTable();
 };
@@ -559,8 +676,12 @@ ACTIONS['pol-bulk'] = function (el) {
 };
 
 ACTIONS['pol-save'] = function () {
+  // 행을 추가해 입력했거나 붙여넣은 뒤 저장할 때도 한쪽만 적힌 행을 맞춰 줍니다. (금액은 그대로)
+  const month = App.polMonth || polMonth({});
+  const n = App.polCode ? fillUnitTableNames(unitRowsOf(month, App.polCode, App.polSegment), DB) : 0;
   persist(true);
-  toast('단가표를 저장했습니다.', 'ok');
+  if (n) refreshUnitTable();
+  toast(n ? '단가표를 저장했습니다. (모델명·펫네임 ' + n + '행 자동 입력)' : '단가표를 저장했습니다.', 'ok');
 };
 
 ACTIONS['pol-tsv'] = function () {
@@ -592,9 +713,14 @@ FORMS['pol-tsv'] = function (form) {
   raw.split(/\r?\n/).forEach(function (line) {
     if (!line.trim()) return;
     const parts = line.indexOf('\t') !== -1 ? line.split('\t') : line.split(',');
-    const model = String(parts[0] || '').trim();
+    let model = String(parts[0] || '').trim();
     if (!model) return;
-    const petname = String(parts[1] || '').trim();
+    let petname = String(parts[1] || '').trim();
+    // 모델명만 붙여넣었으면 펫네임을, 첫 칸이 펫네임이면 모델명을 기기 목록에서 채웁니다. (v20)
+    const typed = { month: month, model: model, petname: petname };
+    fillUnitRowNames(typed, DB);
+    model = String(typed.model || '').trim();
+    petname = String(typed.petname || '').trim();
     const p010 = amountNum(parts[2]);
     const mnp = amountNum(parts[3]);
     const change = amountNum(parts[4]);

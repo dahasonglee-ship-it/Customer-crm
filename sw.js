@@ -7,8 +7,8 @@
    · 새 버전이 배포되면 CACHE_VERSION 을 올리세요. install 에서 skipWaiting,
      activate 에서 옛 캐시 삭제 + clients.claim 으로 옛 화면이 계속 뜨는 일을 막습니다.
    ============================================================================ */
-/* v19 — 고객관리 목록 행(과 빠른 조회 카드)에서도 관리자가 바로 삭제하는 버전 */
-const CACHE_VERSION = 'customer-crm-v19';
+/* v20 — 정책·단가 인라인 표에서 펫네임만 쳐도 모델명이, 모델명만 쳐도 펫네임이 따라 들어오는 버전 */
+const CACHE_VERSION = 'customer-crm-v20';
 const CACHE_NAME = CACHE_VERSION;
 
 const APP_SHELL = [

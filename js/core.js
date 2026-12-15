@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 19;
+const APP_VERSION = 20;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -33,7 +33,9 @@ const App = {
   polMonth: null,
   polCode: null,
   polSegment: null,
-  polQuery: ''
+  polQuery: '',
+  /* 단가표 인라인 입력에서 "여러 기기가 맞습니다" 안내를 띄울 행 (화면에만 쓰고 저장하지 않습니다) */
+  polMatchHints: {}
 };
 
 let DB = null;
@@ -633,9 +635,10 @@ function deviceLabel(petname, model) {
   if (p && m) return p + ' (' + m + ')';
   return p || m;
 }
-/* 모델 마스터 (출고가·출처) */
-function modelMasterOf() {
-  return DB && Array.isArray(DB.modelMaster) ? DB.modelMaster : [];
+/* 모델 마스터 (출고가·출처) — db 를 넘기면 그 자료로 봅니다. (불러올 때 migrate 안에서도 씀) */
+function modelMasterOf(db) {
+  const store = db || DB;
+  return store && Array.isArray(store.modelMaster) ? store.modelMaster : [];
 }
 function modelMasterEntry(modelOrLabel) {
   const raw = String(modelOrLabel == null ? '' : modelOrLabel).trim();
@@ -684,7 +687,8 @@ function deviceListPrice(modelOrLabel) {
 /* 단가표에 등록된 단말기 + 모델 마스터의 단말기 목록 (모델명·펫네임·출고가)
    · 한 기기가 K 붙은 코드(SM-S942NK)와 뻔 코드(SM-S942N)·다른 코드(AIPA ↔ AIP-AIR)로
      두 번 나오지 않도록 같은 기기로 묶어 한 줄만 남깁니다. */
-function deviceCatalog() {
+function deviceCatalog(db, skipId) {
+  const store = db || DB;
   const list = [];
   const byCode = {};
   const byName = {};
@@ -706,8 +710,11 @@ function deviceCatalog() {
     if (nameKey && byName[nameKey] === undefined) byName[nameKey] = idx;
     return list[idx];
   };
-  (DB && Array.isArray(DB.unitPrices) ? DB.unitPrices : []).forEach(function (r) {
+  (store && Array.isArray(store.unitPrices) ? store.unitPrices : []).forEach(function (r) {
     if (!r) return;
+    // 지금 고치고 있는 행은 기기 목록에서 뺍니다. (친 글자와 다른 모델명이 한 행에 있을 때
+    //  그 행이 기기 목록을 가려 엉뚱한 기기로 보이는 일을 막음)
+    if (skipId && r.id === skipId) return;
     const model = String(r.model || '').trim();
     const petname = String(r.petname || '').trim();
     if (!model && !petname) return;
@@ -715,7 +722,7 @@ function deviceCatalog() {
     if (r.month) d.months[r.month] = true;
     if (!r.disabled && (amountNum(r.p010) || amountNum(r.mnp) || amountNum(r.change))) d.hasPrice = true;
   });
-  modelMasterOf().forEach(function (m) {
+  modelMasterOf(store).forEach(function (m) {
     if (!m) return;
     const model = String(m.model || '').trim();
     const petname = String(m.petname || '').trim();
@@ -732,6 +739,119 @@ function deviceCatalog() {
     return a.label.localeCompare(b.label, 'ko');
   });
 }
+/*
+ * 입력한 글자 하나로 기기를 확정합니다 — 단가표의 펫네임 ↕ 모델명 자동 채움에 씁니다. (v20)
+ *   · 기기 목록(deviceCatalog) + 기존 매칭 점수(modelMatchScore)만 씁니다. 새 매칭 규칙을 만들지 않습니다.
+ *   · '갤럭시 S26' · 'SM-S942N' · '갤럭시 S26 (SM-S942NK)' 어느 쪽으로 쳐도 찾습니다.
+ *   · K 접미사만 다른 표기(SM-S948NK ↔ SM-S948N)는 modelMatchScore 규칙대로 같은 기기입니다.
+ *   반환
+ *     확정  → { device, model, petname, score, ambiguous: false }
+ *     애매  → { ambiguous: true, options: [기기…], score }   (덮어쓰지 않고 화면에서 고르게 함)
+ *     못 찾음 → null                                        (엉뚱한 기기를 넣지 않고 조용히 둡니다)
+ */
+const DEVICE_MATCH_MIN = 70;
+function resolveDeviceText(value, db, skipId) {
+  const raw = String(value == null ? '' : value).trim();
+  if (!raw) return null;
+  const parsed = parseDeviceLabel(raw);
+  const typedModel = String(parsed.model || '').trim();
+  const typedPetname = String(parsed.petname || '').trim();
+  if (!typedModel && !typedPetname) return null;
+  const scored = [];
+  deviceCatalog(db, skipId).forEach(function (d) {
+    if (!d || (!d.model && !d.petname)) return;
+    const score = modelMatchScore(typedModel, typedPetname, d);
+    if (score >= DEVICE_MATCH_MIN) scored.push({ device: d, score: score });
+  });
+  if (!scored.length) return null;
+  scored.sort(function (a, b) { return b.score - a.score; });
+  const best = scored[0].score;
+  const top = scored.filter(function (s) { return s.score === best; });
+  // 점수가 같은 기기가 여럿이면 어느 기기인지 가릴 수 없습니다. (예: '아이폰 18' → 18 프로 / 18 프로 맥스)
+  if (top.length > 1) {
+    return { ambiguous: true, score: best, options: top.map(function (s) { return s.device; }) };
+  }
+  const dev = top[0].device;
+  return { ambiguous: false, score: best, device: dev, model: String(dev.model || ''), petname: String(dev.petname || '') };
+}
+
+/*
+ * 같은 달 단가표에 이미 적힌 모델명 표기를 먼저 씁니다.
+ * (12월 표는 SM-S942NK, 11월 표는 SM-S942N — 표마다 쓰는 표기를 그대로 지키려고)
+ */
+function deviceModelSpelling(device, month, db, skipId) {
+  if (!device) return '';
+  const store = db || DB;
+  const rows = store && Array.isArray(store.unitPrices) ? store.unitPrices : [];
+  const codeKey = modelCodeKey(device.model);
+  const nameKey = modelKey(device.petname);
+  let byName = '';
+  for (let i = 0; i < rows.length; i += 1) {
+    const r = rows[i];
+    if (!r) continue;
+    if (skipId && r.id === skipId) continue;
+    if (month && r.month !== month) continue;
+    const m = String(r.model || '').trim();
+    if (!m) continue;
+    if (codeKey && modelCodeKey(m) === codeKey) return m;
+    if (!byName && nameKey && modelKey(r.petname) === nameKey) byName = m;
+  }
+  if (byName) return byName;
+  return String(device.model || '').trim();
+}
+
+/*
+ * 한 행에서 비어 있는 쪽(모델명 또는 펫네임)만 기기 목록으로 채웁니다.
+ *   · 둘 다 있거나 둘 다 비어 있으면 건드리지 않습니다.
+ *   · 확정되지 않으면(애매하거나 못 찾으면) 기존 값을 그대로 둡니다.
+ *   · 채운 행은 demo=false·updatedAt 을 남겨 업데이트 때도 보존되게 합니다.
+ *   · 금액(p010·mnp·change)은 절대 건드리지 않습니다.
+ */
+function fillUnitRowNames(row, db) {
+  if (!row || typeof row !== 'object') return false;
+  const model = String(row.model || '').trim();
+  const petname = String(row.petname || '').trim();
+  if (!!model === !!petname) return false;
+  const res = resolveDeviceText(model || petname, db || DB, row.id);
+  if (!res || res.ambiguous || !res.device) return false;
+  let changed = false;
+  if (!model) {
+    const m = deviceModelSpelling(res.device, row.month, db || DB, row.id);
+    if (m) { row.model = m; changed = true; }
+  }
+  if (!petname) {
+    const p = String(res.device.petname || '').trim();
+    if (p) { row.petname = p; changed = true; }
+  }
+  if (!changed) return false;
+  row.demo = false;
+  row.updatedAt = new Date().toISOString();
+  return true;
+}
+
+/* 여러 행에 같은 채움을 적용하고 채운 행 수를 돌려줍니다. */
+function fillUnitTableNames(rows, db) {
+  let n = 0;
+  (Array.isArray(rows) ? rows : []).forEach(function (r) {
+    if (fillUnitRowNames(r, db)) n += 1;
+  });
+  return n;
+}
+
+/*
+ * v20 — 이미 입력해 둔 단가 행 중 한쪽(모델명·펫네임)만 적힌 행을 딱 한 번 채웁니다.
+ * unitNameFillVersion 으로 한 번만 돌고, 두 번째 불러올 때는 다시 돌지 않습니다.
+ */
+const UNIT_NAME_FILL_VERSION = 1;
+function fillUnitDeviceNames(db) {
+  db = db || DB;
+  if (!db) return 0;
+  if (Number(db.unitNameFillVersion || 0) >= UNIT_NAME_FILL_VERSION) return 0;
+  const n = fillUnitTableNames(Array.isArray(db.unitPrices) ? db.unitPrices : [], db);
+  db.unitNameFillVersion = UNIT_NAME_FILL_VERSION;
+  return n;
+}
+
 /* 요금제 변경 가능일(개통일 + 124/184일) */
 function planChangeDate(dateISO, basis) {
   const days = Number(basis);
@@ -1026,6 +1146,8 @@ function blankDB() {
     skillCriteria: {},
     unitSeedVersion: 0,
     decSeedVersion: 0,
+    // 0 = 아직 v20 단가표 이름(모델명 ↕ 펫네임) 한 번 채우기 전입니다. migrate() 에서 한 번만 채웁니다.
+    unitNameFillVersion: 0,
     // 0 = 아직 v18 정리(예시 자료 비우기·단종 모델 제거) 전입니다. migrate() 에서 한 번만 정리합니다.
     demoPurgeVersion: 0,
     retiredModelVersion: 0,
@@ -1111,6 +1233,8 @@ function migrate(raw) {
   // v18 — 예시 자료와 단종 모델(SM-A166N)을 한 번만 정리합니다. (직접 넣은 자료는 그대로)
   dropRetiredModels(out);
   purgeDemoBusinessData(out);
+  // v20 — 단가표에서 한쪽(모델명·펫네임)만 적힌 행을 한 번만 채웁니다. (금액은 그대로)
+  fillUnitDeviceNames(out);
   if (!out.alertState || typeof out.alertState !== 'object' || Array.isArray(out.alertState)) out.alertState = {};
   const settings = out.alertSettings && typeof out.alertSettings === 'object' ? out.alertSettings : {};
   out.alertSettings = {
@@ -1190,6 +1314,7 @@ function emptyDB() {
   ensureDecemberMRA01Seed(db);
   db.demoPurgeVersion = DEMO_PURGE_VERSION;
   db.retiredModelVersion = RETIRED_MODEL_VERSION;
+  db.unitNameFillVersion = UNIT_NAME_FILL_VERSION;
   return db;
 }
 

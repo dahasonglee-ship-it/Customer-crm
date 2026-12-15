@@ -2939,3 +2939,222 @@ check('v19 — 목록 행 삭제 버튼으로 고객과 연결 기록이 함께 
   eq(DB.activations.filter(function (a) { return a.customerId === keep.id; }).length, keepActs, '다른 고객 개통은 그대로');
   Auth.logout();
 });
+
+/* ==========================================================================
+   v20 — 정책·단가 인라인 표에서 펫네임 ↔ 모델명 자동 채움
+   ========================================================================== */
+var v20Seq = 0;
+function v20UnitRow(over) {
+  v20Seq += 1;
+  var row = {
+    id: 'up-v20-' + v20Seq, month: '2026-12', code: 'MRA-01', segment: '90K',
+    model: '', petname: '', p010: 111000, mnp: 222000, change: 333000, disabled: false,
+    demo: false, createdAt: new Date().toISOString()
+  };
+  Object.keys(over || {}).forEach(function (k) { row[k] = over[k]; });
+  DB.unitPrices.push(row);
+  return row;
+}
+function v20UnitCell(id, field, value) {
+  return { dataset: { id: id, field: field }, value: value };
+}
+
+check('v20 — 펫네임만 입력하면 모델명이 따라 들어온다', function () {
+  loginAdmin();
+  DB = seedData();
+  App.polMatchHints = {};
+  var row = v20UnitRow({ month: '2026-12' });
+  CHANGES['pol-unit'](v20UnitCell(row.id, 'petname', '갤럭시 S26 울트라'));
+  eq(row.petname, '갤럭시 S26 울트라', '친 글자는 그대로 둔다');
+  eq(row.model, 'SM-S948NK', '12월 표에 적힌 표기 그대로 채운다');
+  ok(row.updatedAt, '수정 시각을 남긴다');
+  eq(row.demo, false, '자동 채움 행은 demo=false');
+  eq(row.p010, 111000, '010 단가 그대로');
+  eq(row.mnp, 222000, 'MNP 단가 그대로');
+  eq(row.change, 333000, '기변 단가 그대로');
+  // 11월 표는 11월 표기의 모델명을 씁니다.
+  var nov = v20UnitRow({ month: '2026-11' });
+  CHANGES['pol-unit'](v20UnitCell(nov.id, 'petname', '갤럭시 Jump 5'));
+  eq(nov.model, 'SM-A276K', '11월 표 표기');
+  eq(nov.petname, '갤럭시 Jump 5');
+  Auth.logout();
+});
+
+check('v20 — 모델명만 입력하면 펫네임이 따라 들어온다', function () {
+  loginAdmin();
+  DB = seedData();
+  App.polMatchHints = {};
+  var row = v20UnitRow({});
+  CHANGES['pol-unit'](v20UnitCell(row.id, 'model', 'SM-S731N'));
+  eq(row.model, 'SM-S731N', '친 모델명은 그대로');
+  eq(row.petname, '갤럭시 S25 FE', '펫네임 자동 입력');
+  var lower = v20UnitRow({});
+  CHANGES['pol-unit'](v20UnitCell(lower.id, 'model', 'sm-s931n'));
+  eq(lower.model, 'sm-s931n', '소문자로 쳐도 친 글자 그대로');
+  eq(lower.petname, '갤럭시 S25', '소문자 모델명도 펫네임이 채워진다');
+  // 이미 다른 값이 있던 칸도, 새로 친 글자로 기기가 확정되면 그 기기에 맞춰 줍니다.
+  var wrong = v20UnitRow({ model: 'SM-S942N', petname: '갤럭시 S26' });
+  CHANGES['pol-unit'](v20UnitCell(wrong.id, 'model', 'SM-S731N'));
+  eq(wrong.petname, '갤럭시 S25 FE', '기존 펫네임을 확정된 기기에 맞춘다');
+  // 단가표에 없고 모델 마스터에만 있는 기기도, 그 행이 기기 목록을 가리지 않게 합니다.
+  var shadow = v20UnitRow({ model: 'AIP18PM', petname: '아이폰 18 프로 맥스' });
+  CHANGES['pol-unit'](v20UnitCell(shadow.id, 'petname', '갤럭시 워치8'));
+  eq(shadow.petname, '갤럭시 워치8');
+  eq(shadow.model, 'SM-L705N', '행 자신이 기기 목록을 가려 엉뚱한 모델명이 남지 않는다');
+  Auth.logout();
+});
+
+check('v20 — K 접미사만 다른 모델명(SM-S948N ↔ SM-S948NK)도 같은 기기로 채운다', function () {
+  loginAdmin();
+  DB = seedData();
+  App.polMatchHints = {};
+  var row = v20UnitRow({});
+  CHANGES['pol-unit'](v20UnitCell(row.id, 'model', 'SM-S948N'));
+  eq(row.model, 'SM-S948N', '친 글자 그대로 (K 표기로 바꾸지 않는다)');
+  eq(row.petname, '갤럭시 S26 울트라', 'K 붙은 단가표 행의 펫네임');
+  var row2 = v20UnitRow({});
+  CHANGES['pol-unit'](v20UnitCell(row2.id, 'model', 'SM-S942N'));
+  eq(row2.petname, '갤럭시 S26', 'SM-S942N ↔ SM-S942NK');
+  Auth.logout();
+});
+
+check('v20 — 확정되지 않는 입력은 덮어쓰지 않고 목록에서 고르게 한다', function () {
+  loginAdmin();
+  DB = seedData();
+  App.polMatchHints = {};
+  var row = v20UnitRow({ model: 'SM-S731N', petname: '갤럭시 S25 FE' });
+  CHANGES['pol-unit'](v20UnitCell(row.id, 'petname', '아이폰 18'));
+  eq(row.petname, '아이폰 18', '친 글자는 그대로');
+  eq(row.model, 'SM-S731N', '확정되지 않으면 기존 모델명을 지킨다');
+  var h = App.polMatchHints[row.id];
+  ok(h && h.options && h.options.length === 2, '아이폰 18 프로 · 18 프로 맥스 두 후보');
+  App.polMonth = '2026-12'; App.polCode = 'MRA-01'; App.polSegment = '90K'; App.polQuery = '';
+  var html = unitTableHtml();
+  ok(html.indexOf('여러 기기가 맞습니다') !== -1, '행 안에 짧은 안내가 보여야 합니다');
+  ok(html.indexOf('data-action="pol-pick-device"') !== -1, '목록에서 고르는 버튼');
+  ok(html.indexOf('아이폰 18 프로 맥스 (AIP18PM)') !== -1, '후보 이름이 보인다');
+  var idx = -1;
+  h.options.forEach(function (o, i) { if (o.model === 'AIP18PM') idx = i; });
+  ok(idx >= 0, '18 프로 맥스 후보');
+  ACTIONS['pol-pick-device']({ dataset: { id: row.id, index: String(idx) } });
+  eq(row.model, 'AIP18PM', '고른 기기의 모델명');
+  eq(row.petname, '아이폰 18 프로 맥스', '고른 기기의 펫네임');
+  ok(!App.polMatchHints[row.id], '고르고 나면 안내가 사라진다');
+  // 못 찾는 글자는 엉뚱한 기기를 넣지 않고 조용히 둡니다.
+  var unknown = v20UnitRow({});
+  CHANGES['pol-unit'](v20UnitCell(unknown.id, 'petname', '없는기기'));
+  eq(unknown.petname, '없는기기');
+  eq(unknown.model, '', '못 찾으면 엉뚱한 모델명을 넣지 않는다');
+  ok(!App.polMatchHints[unknown.id], '못 찾으면 안내도 없다');
+  Auth.logout();
+});
+
+check('v20 — 기존 행의 빈 칸을 한 번만 채우고 두 번째 로드에서는 다시 돌지 않는다', function () {
+  loginAdmin();
+  var legacy = seedData();
+  legacy.unitNameFillVersion = 0;
+  var now = new Date().toISOString();
+  legacy.unitPrices.push({ id: 'u-v20-a', month: '2026-12', code: 'MRA-01', segment: '90K', model: 'SM-S731N', petname: '', p010: 1000, mnp: 2000, change: 3000, demo: true, createdAt: now });
+  legacy.unitPrices.push({ id: 'u-v20-b', month: '2026-12', code: 'MRA-01', segment: '90K', model: '', petname: '갤럭시 Jump 5', p010: 4000, mnp: 5000, change: 6000, demo: false, createdAt: now });
+  legacy.unitPrices.push({ id: 'u-v20-c', month: '2026-12', code: 'MRA-01', segment: '90K', model: 'SM-S942N', petname: '내가 붙인 이름', p010: 7000, mnp: 8000, change: 9000, demo: false, createdAt: now });
+  legacy.unitPrices.push({ id: 'u-v20-d', month: '2026-12', code: 'MRA-01', segment: '90K', model: 'ZZ-UNKNOWN', petname: '', p010: 11000, mnp: 12000, change: 13000, demo: false, createdAt: now });
+  // 아이디가 같은 행(시험 환경의 난수 중복)은 금액 비교에서 뺍니다.
+  var idCount = {};
+  legacy.unitPrices.forEach(function (r) { idCount[r.id] = (idCount[r.id] || 0) + 1; });
+  var before = {};
+  legacy.unitPrices.forEach(function (r) { if (idCount[r.id] === 1) before[r.id] = [r.p010, r.mnp, r.change].join('/'); });
+
+  var m = migrate(legacy);
+  var a = m.unitPrices.filter(function (r) { return r.id === 'u-v20-a'; })[0];
+  var b = m.unitPrices.filter(function (r) { return r.id === 'u-v20-b'; })[0];
+  var c = m.unitPrices.filter(function (r) { return r.id === 'u-v20-c'; })[0];
+  var d = m.unitPrices.filter(function (r) { return r.id === 'u-v20-d'; })[0];
+  ok(a && b && c && d, '시험 행이 남아 있어야 합니다');
+  eq(a.petname, '갤럭시 S25 FE', '모델명만 있던 행에 펫네임');
+  eq(b.model, 'SM-A276K', '펫네임만 있던 행에 모델명');
+  eq(c.petname, '내가 붙인 이름', '둘 다 있으면 건드리지 않는다');
+  eq(c.model, 'SM-S942N');
+  eq(d.petname, '', '확정되지 않는 행은 건너뛴다');
+  eq(m.unitNameFillVersion, 1, '한 번 채웠다고 표시');
+  // 금액은 어느 행도 바뀌지 않습니다.
+  m.unitPrices.forEach(function (r) {
+    var key = before[r.id];
+    if (key == null) return;
+    eq([r.p010, r.mnp, r.change].join('/'), key, '단가 금액 유지 · ' + r.id);
+  });
+  // 자동으로 채운 행은 demo=false 로 남아 '기본 정책·단가 비우기'에서도 살아남습니다.
+  eq(a.demo, false, '자동 채움 행 demo=false');
+  ok(a.updatedAt, '자동 채움 행 수정 시각');
+  var kept = m.unitPrices.filter(function (r) { return r.demo === true; }).length;
+  ok(m.unitPrices.length - kept >= 2, '자동 채움 행은 예시 자료로 보지 않는다');
+
+  // 두 번째 로드 — 사용자가 다시 비워도 시스템이 또 채우지 않습니다.
+  a.petname = '';
+  var m2 = migrate(m);
+  var a2 = m2.unitPrices.filter(function (r) { return r.id === 'u-v20-a'; })[0];
+  eq(a2.petname, '', '두 번째 로드에서는 다시 채우지 않는다');
+  eq(m2.unitNameFillVersion, 1, '버전 표시 유지');
+  Auth.logout();
+});
+
+check('v20 — 붙여넣기·저장에도 자동 채움이 적용된다', function () {
+  loginAdmin();
+  DB = seedData();
+  App.polMatchHints = {};
+  App.polMonth = '2026-12'; App.polCode = 'MRA-01'; App.polSegment = '90K'; App.polQuery = '';
+  // 여러 줄 붙여넣기: 모델명만 넣어도 펫네임이 채워지고, 첫 칸이 펫네임이어도 모델명이 채워집니다.
+  var tsv = 'SM-L705N\t\t1000\t2000\t3000\n아이폰 16e\t\t4000\t5000\t6000';
+  var savedFD = globalThis.FormData;
+  globalThis.FormData = function () {
+    this.get = function (k) { return k === 'tsv' ? tsv : null; };
+    this.getAll = function () { return []; };
+  };
+  try {
+    FORMS['pol-tsv']({ dataset: {} });
+  } finally {
+    globalThis.FormData = savedFD;
+  }
+  var watch = DB.unitPrices.filter(function (r) { return r.month === '2026-12' && r.code === 'MRA-01' && r.segment === '90K' && r.model === 'SM-L705N'; })[0];
+  ok(watch, '붙여넣은 모델명 행');
+  eq(watch.petname, '갤럭시 워치8', '모델명만 붙여넣어도 펫네임');
+  var ip = DB.unitPrices.filter(function (r) { return r.model === 'AIP16E'; })[0];
+  ok(ip, '펫네임으로 붙여넣어도 모델명이 채워진 행');
+  eq(ip.petname, '아이폰 16e');
+  // + 행 추가 뒤 한쪽만 적고 저장해도 채워집니다.
+  DB.unitPrices.push({ id: 'u-v20-save', month: '2026-12', code: 'MRA-01', segment: '90K', model: 'SM-S731N', petname: '', p010: 1, mnp: 2, change: 3, disabled: false, demo: false, createdAt: new Date().toISOString() });
+  ACTIONS['pol-save']({ dataset: {} });
+  var saved = DB.unitPrices.filter(function (r) { return r.id === 'u-v20-save'; })[0];
+  eq(saved.petname, '갤럭시 S25 FE', '저장할 때도 모델명·펫네임 채움');
+  eq(saved.p010, 1, '금액 유지');
+  Auth.logout();
+});
+
+check('v20 — 자동 채운 행이 개통 등록 계산에 그대로 붙는다 (모델명만 · 펫네임만)', function () {
+  loginAdmin();
+  DB = seedData();
+  App.polMatchHints = {};
+  App.polMonth = '2026-12';
+  // ① 펫네임만 아는 기기 — 펫네임을 쳐서 모델명이 채워진 행
+  var byName = v20UnitRow({ p010: 55000, mnp: 65000, change: 75000 });
+  CHANGES['pol-unit'](v20UnitCell(byName.id, 'petname', '아이폰 16e'));
+  eq(byName.model, 'AIP16E');
+  // ② 모델명만 아는 기기 — 모델명을 쳐서 펫네임이 채워진 행
+  var byModel = v20UnitRow({ p010: 45000, mnp: 46000, change: 47000 });
+  CHANGES['pol-unit'](v20UnitCell(byModel.id, 'model', 'SM-L705N'));
+  eq(byModel.petname, '갤럭시 워치8');
+
+  var m1 = unitRowFor('2026-12', 'MRA-01', '90K', 'AIP16E');
+  ok(m1 && m1.id === byName.id, '모델명만으로 그 행을 찾는다');
+  eq(unitValue(m1, '010'), 55000);
+  var m2 = unitRowFor('2026-12', 'MRA-01', '90K', '아이폰 16e');
+  ok(m2 && m2.id === byName.id, '펫네임만으로 그 행을 찾는다');
+  eq(unitValue(m2, '기변'), 75000);
+  var m3 = unitRowFor('2026-12', 'MRA-01', '90K', 'SM-L705N');
+  ok(m3 && m3.id === byModel.id, '모델명만 아는 기기');
+  eq(unitValue(m3, 'MNP'), 46000);
+  var m4 = unitRowFor('2026-12', 'MRA-01', '90K', '갤럭시 워치8');
+  ok(m4 && m4.id === byModel.id, '펫네임만 아는 기기');
+  var recos = recommendPolicies('2026-12', '90K', '010', 'SM-L705N');
+  ok(recos.some(function (r) { return r.row.id === byModel.id && r.amount === 45000; }), '개통 등록 정책 추천에 단가가 잡힌다');
+  Auth.logout();
+});
