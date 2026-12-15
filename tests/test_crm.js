@@ -3001,6 +3001,11 @@ check('v20 — 모델명만 입력하면 펫네임이 따라 들어온다', func
   CHANGES['pol-unit'](v20UnitCell(shadow.id, 'petname', '갤럭시 워치8'));
   eq(shadow.petname, '갤럭시 워치8');
   eq(shadow.model, 'SM-L705N', '행 자신이 기기 목록을 가려 엉뚱한 모델명이 남지 않는다');
+  // 친 펫네임 표기는 그대로 두고 모델명만 맞춥니다. (12월 표의 iPhone Duo 같은 영어 이름)
+  var kept = v20UnitRow({ model: 'SM-S731N', petname: 'iPhone Duo' });
+  CHANGES['pol-unit'](v20UnitCell(kept.id, 'petname', 'iPhone Duo'));
+  eq(kept.petname, 'iPhone Duo', '친 이름 표기는 그대로');
+  eq(kept.model, 'AIPD', '영어 펫네임도 기기를 찾아 모델명을 맞춘다');
   Auth.logout();
 });
 

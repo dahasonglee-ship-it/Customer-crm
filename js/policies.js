@@ -295,7 +295,8 @@ function autoFillUnitRow(row, field) {
     nextModel = typed;
     if (name) nextPetname = name;
   } else if (isName) {
-    nextPetname = name || typed;
+    // 펫네임 칸에 친 이름은 그대로 두고, 모델명을 그 기기에 맞춥니다.
+    nextPetname = field === 'petname' ? typed : (name || typed);
     if (code) nextModel = code;
   } else if (field === 'model') {
     if (name) nextPetname = name;
