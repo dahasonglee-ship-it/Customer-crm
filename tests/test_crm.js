@@ -1190,6 +1190,21 @@ check('개통 등록에서 모델을 고르면 출고가가 그 모델 값으로
   eq(activationPayloadOf(fd2, '무선').model, 'SM-S948NK');
 });
 
+check('모델 코드만 직접 입력해도 같은 모델로 잡히고 장부에는 펫네임까지 남긴다', function () {
+  DB = seedData();
+  [['SM-F776NK', 1683000, 'K 붙은 표기'], ['SM-F776N', 1683000, 'K 뺀 표기']].forEach(function (c) {
+    var fd = fakeFD({ customerId: 'c1', device: c[0], petname: '갤럭시 Z Flip8', plan: '초이스110', joinType: '010', date: '2026-12-10' });
+    var p = activationPayloadOf(fd, '무선');
+    eq(p.listPrice, c[1], c[0] + ' 출고가');
+    eq(p.model, c[0], c[2] + ' 모델명은 입력 그대로');
+    eq(p.device, '갤럭시 Z Flip8 (' + c[0] + ')', c[0] + ' 장부 표기');
+  });
+  // 펫네임이 비어 있으면 코드 그대로 남깁니다.
+  var bare = activationPayloadOf(fakeFD({ customerId: 'c1', device: 'SM-S948NK', plan: '초이스110', joinType: '010', date: '2026-12-10' }), '무선');
+  eq(bare.device, 'SM-S948NK');
+  eq(bare.listPrice, 1797400);
+});
+
 check('출고가로 할부원금이 계산된다 (출고가 − 공통 − 추가 − 고객결제 − 매장추가)', function () {
   DB = seedData();
   var price = deviceListPrice('SM-S947NK');

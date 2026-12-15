@@ -1647,11 +1647,19 @@ LIVES['act'] = function (el) {
     return;
   }
   if (name === 'device') {
-    const parsed = parseDeviceLabel(el.value);
+    const rawText = String(el.value || '').trim();
+    const parsed = parseDeviceLabel(rawText);
     const modelEl = form.querySelector('input[name="model"]');
     const petEl = form.querySelector('input[name="petname"]');
     if (modelEl && parsed.model) modelEl.value = parsed.model;
-    if (petEl && parsed.petname) petEl.value = parsed.petname;
+    // 코드만 치는 중간에는 펫네임이 'SM' 처럼 잔여값으로 남지 않게 지우고, 마스터에 있는 기기는 한글 이름을 채웁니다.
+    if (petEl) {
+      if (parsed.petname) petEl.value = parsed.petname;
+      else if (looksLikeModelCode(rawText) || looksLikeTypedModelCode(rawText)) {
+        const master = modelMasterEntry(parsed.model || rawText);
+        petEl.value = master && master.petname ? String(master.petname) : '';
+      } else if (!rawText) petEl.value = '';
+    }
     actFillListPrice(form, false);
   }
   if (name === 'plan') {
@@ -1735,6 +1743,10 @@ function activationPayloadOf(fd, type) {
   const parsed = parseDeviceLabel(device);
   const model = String(fd.get('model') || '').trim() || parsed.model;
   const petname = String(fd.get('petname') || '').trim() || parsed.petname;
+  // 모델 코드만 입력해도 목록에서 읽기 쉽게 '펫네임 (모델명)'으로 남깁니다. (SM-S947NK → 갤럭시 S26 플러스 (SM-S947NK))
+  const deviceText = (device && !parsed.petname && (looksLikeModelCode(device) || looksLikeTypedModelCode(device)))
+    ? (deviceLabel(petname, model) || device)
+    : device;
   const plan = String(fd.get('plan') || '').trim();
   const segment = String(fd.get('segment') || '') || planSegment(plan);
   const jt = String(fd.get('joinType') || '');
@@ -1772,7 +1784,7 @@ function activationPayloadOf(fd, type) {
     insurance: String(fd.get('insurance') || ''),
     cardDone: !!fd.get('cardDone'),
     cardDoneDate: fd.get('cardDone') ? (String(fd.get('cardDoneDate') || '').slice(0, 10) || date) : '',
-    device: device, model: model, petname: petname,
+    device: deviceText, model: model, petname: petname,
     plan: plan, segment: segment, joinType: joinType, supportType: supportType, deviceKind: deviceKind, school: school,
     planKeep: planKeep,
     planBasis: planBasis ? String(planBasis) : '',
