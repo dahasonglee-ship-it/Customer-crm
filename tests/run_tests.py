@@ -125,8 +125,8 @@ def html_checks(root: pathlib.Path) -> list:
           'data-role-badge' in html and html.count('data-action="auth-logout"') >= 2,
           "배지·로그아웃 버튼 확인")
     sw = (root / "sw.js").read_text(encoding="utf-8")
-    check("sw.js 캐시 버전이 customer-crm-v15 이다",
-          "customer-crm-v15" in sw, "CACHE_VERSION 확인")
+    check("sw.js 캐시 버전이 customer-crm-v16 이다",
+          "customer-crm-v16" in sw, "CACHE_VERSION 확인")
     check("sw.js 가 Firebase SDK·구글 로그인 요청을 가로채지 않는다",
           "isExternalService" in sw and "gstatic" in sw, "외부 SDK 예외 확인")
     check("sw.js 가 js/skill.js 를 캐시 목록에 넣었다",
@@ -145,6 +145,27 @@ def html_checks(root: pathlib.Path) -> list:
     for col in ["실적구분", "부가서비스", "보험"]:
         check("Code.gs '개통' 탭에 '%s' 열이 있다" % col,
               ("'%s'" % col) in gs, "열 이름이 없습니다")
+    # v16 — 유선 개통 전용 열
+    for col in ["접수일", "가설일", "접속번호", "인터넷", "WIFI", "패밀리여부", "TV", "STB",
+                "약정만료일", "유선리베1", "유선리베5", "유선점수", "사은품", "사은품금액",
+                "사은품돌려받기", "현금입금", "위약금지원", "동시판매고객", "연결가족"]:
+        check("Code.gs '개통' 탭에 유선 전용 '%s' 열이 있다" % col,
+              ("'%s'" % col) in gs, "열 이름이 없습니다")
+
+    ops = (root / "js" / "ops.js").read_text(encoding="utf-8")
+    check("ops.js 에 유선 약갱관리 탭이 있다",
+          "WIRED_RENEWAL_TAB = '유선 약갱관리'" in ops and "'유선 약갱관리'" in ops, "탭 이름 확인")
+    check("ops.js 에 유선 전용 등록 폼(wired-save)이 있다",
+          'data-form="wired-save"' in ops and "function openWiredForm" in ops, "유선 폼 확인")
+    check("유선 폼에 무선 전용 칸(가입유형·출고가·MRA-00-01 무선Point)이 없다",
+          "MRA-00-01 무선Point" not in ops.split("function openWiredForm")[1].split("function wiredRefresh")[0] and
+          "selectField('가입유형'" not in ops.split("function openWiredForm")[1].split("function wiredRefresh")[0],
+          "무선 전용 칸이 유선 폼에 남아 있습니다")
+    check("app.js 가 유선 전용 화면을 따로 그린다",
+          "renderWiredOps" in ops and "renderWiredRenewal" in ops, "유선 화면 확인")
+    check("core.js 에 유선 정산(calcWiredSettlement)과 미개통 제외(actCounted)가 있다",
+          "function calcWiredSettlement" in (root / "js" / "core.js").read_text(encoding="utf-8") and
+          "function actCounted" in (root / "js" / "core.js").read_text(encoding="utf-8"), "core 함수 확인")
 
     # Firebase Hosting 배포 설정
     fb = json.loads((root / "firebase.json").read_text(encoding="utf-8"))

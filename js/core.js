@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 15;
+const APP_VERSION = 16;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -433,16 +433,123 @@ function calcSettlement(rec) {
     tax: tax, marginBeforeTax: marginBeforeTax, margin: margin, taxRate: taxRate()
   };
 }
-function settleOf(rec) { return calcSettlement(rec || {}); }
+/* ============================================================================
+   유선 개통 (인터넷 · TV · WIFI · STB) — 무선과 완전히 다른 계산·귀속 규칙
+   ----------------------------------------------------------------------------
+   · 리베합계 = |유선리베1| + … + |유선리베5|  (정책·단가표 없이 직접 입력)
+   · 세금     = max(0, round(리베합계 × 13.3%))  ← 무선처럼 추가지원금을 빼지 않음
+   · 총마진   = 리베합계 − 세금 + |사은품돌려받기| − |현금입금| − |위약금지원|
+   · 귀속 월  = 접수일의 연월 (없으면 개통일) · 개통일이 비면 미개통 = 실적·점수 제외
+   · 약정     = 3년(36개월) 고정 · 약정만료 = 개통일 + 3년 → 유선 약갱관리
+   ========================================================================== */
+const WIRED_CONTRACT_MONTHS = 36;
+const WIRED_REBATE_SLOTS = 5;
+const WIRED_INTERNET_SUGGEST = ['베이직 신규', '에센스 신규', '베이직 약정갱신', '에센스 약정갱신'];
+const WIRED_WIFI_SUGGEST = ['GWH', '7D', '7D + 버디', 'WIFI', 'BUDDY'];
+const WIRED_TV_SUGGEST = ['OTV 베이직', 'OTV 에센스', 'OTV 라이트 약정갱신', 'OTV 베이직 약정갱신', 'OTV 에센스 약정갱신', '모든G'];
+const WIRED_STB_SUGGEST = ['기가지니3', '기가지니4', '기가지니A', '기가지니 사운드바', '기타'];
+const WIRED_TV_ADD_SUGGEST = ['OTV 베이직', 'OTV 에센스', 'OTV 베이직 약정갱신', '일반전화'];
+const WIRED_STB_ADD_SUGGEST = ['기가지니3', '기가지니4', '기가지니A'];
+const WIRED_FAMILY_OPTIONS = [{ value: '', label: '선택' }, { value: '패밀리', label: '패밀리' }, { value: '-', label: '-' }];
+const WIRED_RENEWAL_DAYS = 180;
 
-/* 개통 목록 요약: 건수 · 점수 · 마진 합계 (+ 중고폰 차액 합산) */
+function isWired(rec) { return !!rec && rec.type === '유선'; }
+/* 유선 리베 1~5 (예전에 무선 폼으로 저장한 자료는 rebates 앞 5칸을 그대로 읽습니다) */
+function wiredRebatesOf(rec) {
+  rec = rec || {};
+  const src = Array.isArray(rec.wiredRebates) ? rec.wiredRebates : (Array.isArray(rec.rebates) ? rec.rebates : []);
+  const out = [];
+  for (let i = 0; i < WIRED_REBATE_SLOTS; i += 1) out.push(amountNum(src[i]));
+  return out;
+}
+function wiredScoreOf(rec) {
+  rec = rec || {};
+  const v = (rec.score != null && rec.score !== '') ? rec.score : rec.baseScore;
+  return Math.round(scoreAmount(v) * 10) / 10;
+}
+/* 개통일 + n년 (2월 29일은 그 달 마지막 날로) */
+function addYearsISO(iso, years) {
+  if (!iso) return '';
+  const d = parseISO(iso);
+  const day = d.getDate();
+  d.setFullYear(d.getFullYear() + Number(years || 0));
+  if (d.getDate() !== day) d.setDate(0);
+  return isoOf(d);
+}
+function wiredOpenDate(rec) { return String((rec && rec.date) || '').slice(0, 10); }
+/* 개통일이 있어야 실적·점수에 들어갑니다. */
+function wiredIsDone(rec) { return !!wiredOpenDate(rec); }
+function wiredMonthOf(rec) {
+  rec = rec || {};
+  return monthKey(rec.receivedDate) || monthKey(rec.date);
+}
+function wiredContractEnd(rec) {
+  rec = rec || {};
+  const saved = String(rec.contractEnd || '').slice(0, 10);
+  if (saved) return saved;
+  return wiredIsDone(rec) ? addYearsISO(wiredOpenDate(rec), 3) : '';
+}
+/* 약정만료 D-day — 180일 이내면 갱신가능, 0 이하면 만료 */
+function wiredRenewalInfo(rec, todayIso) {
+  rec = rec || {};
+  const end = wiredContractEnd(rec);
+  const base = String(todayIso || todayISO()).slice(0, 10);
+  if (!wiredIsDone(rec) || !end) return { end: end, dday: null, state: '', label: '', tone: 'muted' };
+  const dday = Math.round((parseISO(end) - parseISO(base)) / 86400000);
+  if (dday <= 0) return { end: end, dday: dday, state: '만료', label: '만료 · ' + (-dday) + '일 경과', tone: 'danger' };
+  if (dday <= WIRED_RENEWAL_DAYS) return { end: end, dday: dday, state: '갱신가능', label: '갱신가능 · D-' + dday, tone: dday <= 30 ? 'warn' : 'info' };
+  return { end: end, dday: dday, state: '여유', label: 'D-' + dday, tone: 'muted' };
+}
+function wiredInRenewalWindow(rec, todayIso) {
+  const info = wiredRenewalInfo(rec, todayIso);
+  return info.dday != null && info.dday <= WIRED_RENEWAL_DAYS;
+}
+/* 유선 정산 — 무선(calcSettlement)과 완전히 별개입니다. */
+function calcWiredSettlement(rec) {
+  rec = rec || {};
+  const rebates = wiredRebatesOf(rec);
+  const rebateSum = rebates.reduce(function (sum, v) { return sum + Math.abs(v); }, 0);
+  const giftAmount = amountNum(rec.giftAmount);
+  const giftBack = Math.abs(amountNum(rec.giftBack));
+  const cashIn = Math.abs(amountNum(rec.cashIn));
+  const penaltySupport = Math.abs(amountNum(rec.penaltySupport));
+  const tax = Math.round(Math.max(0, rebateSum * taxRate()));
+  const marginBeforeTax = rebateSum + giftBack - cashIn - penaltySupport;
+  return {
+    wired: true,
+    rebates: rebates, rebateSum: rebateSum,
+    giftAmount: giftAmount, giftBack: giftBack, cashIn: cashIn, penaltySupport: penaltySupport,
+    taxBase: rebateSum, tax: tax, marginBeforeTax: marginBeforeTax, margin: marginBeforeTax - tax,
+    taxRate: taxRate(),
+    listPrice: 0, commonSupport: 0, extraSupport: 0, customerPay: 0, storeExtra: 0,
+    usimFee: 0, extraDaenap: 0, principal: 0, payKind: '없음', payAmount: 0
+  };
+}
+function settleOf(rec) {
+  return isWired(rec) ? calcWiredSettlement(rec) : calcSettlement(rec || {});
+}
+/* 실적·점수에 들어가는 건인지 (유선은 개통일이 있어야 함) */
+function actCounted(a) { return !isWired(a) || wiredIsDone(a); }
+/* 실적·점수가 귀속되는 월 (유선은 접수월 우선) */
+function actMonthOf(a) { return isWired(a) ? wiredMonthOf(a) : monthKey(a && a.date); }
+function actInMonth(a, key) { return actCounted(a) && actMonthOf(a) === key; }
+/* 유선 상품 한 줄 요약 (인터넷 + TV + STB) */
+function wiredProductSummary(rec) {
+  rec = rec || {};
+  return [rec.internet, rec.tv, rec.stb].map(function (v) { return String(v || '').trim(); }).filter(Boolean).join(' + ');
+}
+
+/* 개통 목록 요약: 건수 · 점수 · 마진 합계 (+ 중고폰 차액 합산)
+   유선은 개통일이 없는(미개통) 건을 건수·점수·마진에서 뺍니다. */
 function actTotals(list) {
   const out = {
-    count: list.length, score: 0, baseScore: 0, bonusScore: 0,
+    count: 0, score: 0, baseScore: 0, bonusScore: 0,
     rebate: 0, tax: 0, beforeTax: 0, margin: 0, usedDiff: 0, totalMargin: 0,
-    wireless: 0, wired: 0
+    wireless: 0, wired: 0, skipped: 0
   };
   list.forEach(function (a) {
+    if (!actCounted(a)) { out.skipped += 1; return; }
+    out.count += 1;
     const s = settleOf(a);
     const u = activationUsedPhone(a);
     out.baseScore += actBaseScore(a);
@@ -895,6 +1002,20 @@ function migrate(raw) {
     out.activations = out.activations.filter(function (a) { return a && typeof a === 'object'; })
       .map(function (a) { normalizeActivationSkillFields(a); return a; });
   }
+  // 유선 개통 — 예전에는 무선 폼으로 저장해서 무선 필드만 있습니다.
+  // 옛 필드는 지우지 않고 남겨 두고, 유선 전용 칸이 없으면 안전한 기본값을 채웁니다.
+  out.activations.forEach(function (a) {
+    if (!a || a.type !== '유선') return;
+    if (!Array.isArray(a.wiredRebates)) a.wiredRebates = wiredRebatesOf(a);
+    if (!Array.isArray(a.contacts)) a.contacts = [];
+    ['wiredCustomerName', 'receivedDate', 'installDate', 'accessNo', 'internet', 'wifi', 'family',
+      'tv', 'stb', 'tvAdd1', 'tvAdd2', 'tvAdd3', 'stbAdd1', 'stbAdd2', 'stbAdd3',
+      'contractEnd', 'changeDate', 'changeProduct', 'giftName', 'seller', 'simulActivationId', 'simulCustomerName'
+    ].forEach(function (k) { if (a[k] == null) a[k] = ''; });
+    ['giftAmount', 'giftBack', 'cashIn', 'penaltySupport'].forEach(function (k) { if (a[k] == null) a[k] = 0; });
+    if (!a.contractMonths) a.contractMonths = WIRED_CONTRACT_MONTHS;
+    if (a.status === '진행중') a.status = '미개통';
+  });
   if (!out.skillCriteria || typeof out.skillCriteria !== 'object' || Array.isArray(out.skillCriteria)) out.skillCriteria = {};
   // 소매 매장이라 도매 정책은 쓰지 않습니다. 예시로 깔렸던 도매 정책·단가를 정리합니다.
   // (채널이 '도매'인 예시만 지우고, 직접 만든 정책은 건드리지 않습니다)
@@ -1060,8 +1181,42 @@ function seedData() {
   const activations = [
     { id: 'a1', customerId: 'c1', type: '무선', device: '갤럭시 S24 울트라', plan: '5G 시그니처', number: '010-2345-6789', date: d(-25), status: '개통완료', memo: '기기변경 · 케이스 사은품 약속', demo: true },
     { id: 'a2', customerId: 'c2', type: '무선', device: '아이폰 16', plan: '5G 슬림', number: '010-8877-1234', date: d(0), status: '개통완료', memo: '신규 개통 · 가족결합 상담 예정', demo: true },
-    { id: 'a3', customerId: 'c6', type: '유선', device: '기가 인터넷 + TV', plan: '프리미엄', number: '02-777-8888', date: d(-8), status: '개통완료', memo: '법인 명의 · 세금계산서 발행', demo: true },
-    { id: 'a4', customerId: 'c4', type: '유선', device: '인터넷 베이직', plan: '베이직', number: '02-223-9876', date: d(-15), status: '개통완료', memo: '보호자 동의 후 개통', demo: true },
+    {
+      id: 'a3', customerId: 'c6', type: '유선', wiredCustomerName: '한지훈', number: '02-777-8888', birth: '1988-12-05',
+      receivedDate: d(-12), installDate: d(-10), date: d(-8), installTime: '', accessNo: 'KT-7778888',
+      internet: '에센스 신규', wifi: 'GWH', family: '패밀리', tv: 'OTV 에센스', stb: '기가지니4',
+      contractMonths: 36, contractEnd: '', wiredRebates: [200000, 50000, 0, 0, 0], rebates: [200000, 50000, 0, 0, 0],
+      score: 5, baseScore: 5, bonusScore: 0, giftName: '상품권 5만원', giftAmount: 50000, giftBack: 0,
+      cashIn: 30000, penaltySupport: 20000, seller: '김유진', status: '개통완료',
+      device: '에센스 신규 + OTV 에센스 + 기가지니4', memo: '법인 명의 · 세금계산서 발행 · TV 결합 동판', demo: true
+    },
+    {
+      id: 'a4', customerId: 'c4', type: '유선', wiredCustomerName: '최영희', number: '02-223-9876', birth: '1954-04-17',
+      receivedDate: d(-18), installDate: d(-16), date: d(-15), accessNo: 'KT-2239876',
+      internet: '베이직 신규', wifi: '7D', family: '', tv: '', stb: '',
+      contractMonths: 36, contractEnd: '', wiredRebates: [100000, 0, 0, 0, 0], rebates: [100000, 0, 0, 0, 0],
+      score: 3, baseScore: 3, bonusScore: 0, giftName: '현금 3만원', giftAmount: 30000, giftBack: 30000,
+      cashIn: 0, penaltySupport: 0, seller: '김유진', status: '개통완료',
+      device: '베이직 신규', memo: '보호자 동의 후 개통', demo: true
+    },
+    {
+      id: 'a8', customerId: 'c2', type: '유선', wiredCustomerName: '이서연', number: '010-8877-1234', birth: '1995-01-21',
+      receivedDate: d(-1120), installDate: d(-1110), date: addYearsISO(t, -3), accessNo: 'KT-8877123',
+      internet: '베이직 약정갱신', wifi: 'BUDDY', family: '패밀리', tv: 'OTV 베이직 약정갱신', stb: '기가지니3',
+      contractMonths: 36, contractEnd: addDays(t, 45), wiredRebates: [150000, 0, 0, 0, 0], rebates: [150000, 0, 0, 0, 0],
+      score: 4, baseScore: 4, bonusScore: 0, giftName: '', giftAmount: 0, giftBack: 0,
+      cashIn: 0, penaltySupport: 0, seller: '김유진', status: '개통완료',
+      device: '베이직 약정갱신 + OTV 베이직 약정갱신 + 기가지니3', memo: '3년 약정 만료 임박 · 갱신 안내 필요', demo: true
+    },
+    {
+      id: 'a9', customerId: '', type: '유선', wiredCustomerName: '윤서연', number: '010-4444-7777', birth: '1990-12-03',
+      receivedDate: d(-2), installDate: d(2), date: '', accessNo: 'KT-4444777',
+      internet: '베이직 신규', wifi: '7D', family: '', tv: 'OTV 베이직', stb: '기가지니A',
+      contractMonths: 36, contractEnd: '', wiredRebates: [180000, 0, 0, 0, 0], rebates: [180000, 0, 0, 0, 0],
+      score: 4, baseScore: 4, bonusScore: 0, giftName: '상품권 3만원', giftAmount: 30000, giftBack: 0,
+      cashIn: 0, penaltySupport: 0, seller: '김유진', status: '미개통',
+      device: '베이직 신규 + OTV 베이직 + 기가지니A', memo: '가설 예정 · 개통일 미정', demo: true
+    },
     { id: 'a5', customerId: 'c3', type: '무선', device: '갤럭시 Z 플립5', plan: '5G 스탠다드', number: '010-5555-4321', date: '2024-06-21', status: '개통완료', memo: '', demo: true },
     { id: 'a6', customerId: 'c5', type: '무선', device: '아이폰 13 미니', plan: 'LTE 베이직', number: '010-3690-1470', date: '2023-05-30', status: '개통완료', memo: '중고 기기', demo: true },
     { id: 'a7', customerId: 'c4', type: '무선', device: '갤럭시 A54', plan: '5G 슬림', number: '010-2233-9876', date: d(-40), status: '개통완료', memo: '', demo: true }
@@ -1712,9 +1867,16 @@ function monthlyStats(key) {
     return inMonth(d);
   }).length;
   const wireless = DB.activations.filter(function (a) { return a.type === '무선' && inMonth(a.date); }).length;
-  const wired = DB.activations.filter(function (a) { return a.type === '유선' && inMonth(a.date); }).length;
+  const wiredList = DB.activations.filter(function (a) { return a.type === '유선' && actInMonth(a, key); });
+  const wiredT = actTotals(wiredList);
+  const wired = wiredT.count;
+  const wiredPending = DB.activations.filter(function (a) { return a.type === '유선' && !wiredIsDone(a); }).length;
   const consults = DB.consultations.filter(function (s) { return inMonth(s.date); }).length;
-  return { newCustomers: newCustomers, wireless: wireless, wired: wired, consults: consults };
+  return {
+    newCustomers: newCustomers, wireless: wireless, wired: wired,
+    wiredScore: wiredT.score, wiredMargin: wiredT.margin, wiredPending: wiredPending,
+    consults: consults
+  };
 }
 
 function dayItems(iso) {

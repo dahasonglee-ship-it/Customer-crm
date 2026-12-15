@@ -59,7 +59,13 @@ var SHEETS = {
     '할부금매장추가지원', '할부원금', '유심비', '추가대납', '리베합계', '세금', '세전마진', '총마진', '판매자', '점수', '정책',
     '요금제유지/변경', '요금제기준일', '요금제변경가능일', '변경예정요금제', '대납송금구분', '대납송금금액',
     '연동중고폰모델', '연동중고폰매입', '연동중고폰매출', '연동중고폰차액', '기본점수', '가점', '개통마진(세후)', '합산총마진', '개통유형',
-    '실적구분', '부가서비스', '보험', '제휴카드완료', '제휴카드완료일'
+    '실적구분', '부가서비스', '보험', '제휴카드완료', '제휴카드완료일',
+    /* v16 — 유선 개통 전용 열 (인터넷·TV·STB·유선리베·사은품·현금입금 등) */
+    '동시판매고객', '연결가족', '접수일', '가설일', '접속번호', '인터넷', 'WIFI', '패밀리여부', 'TV', 'STB',
+    'TV추가단말1', 'TV추가단말2', 'TV추가단말3', 'STB추가단말1', 'STB추가단말2', 'STB추가단말3',
+    '약정기간', '약정만료일', '변경날짜', '변경상품',
+    '유선리베1', '유선리베2', '유선리베3', '유선리베4', '유선리베5', '유선점수',
+    '사은품', '사은품금액', '사은품돌려받기', '현금입금', '위약금지원'
   ],
   '변경대납': ['ID', '구분', '고객ID', '고객명', '제목', '금액', '예정일', '상태', '완료일', '메모'],
   '악세사리': ['ID', '고객ID', '고객명', '품목', '금액', '주문일', '상태', '메모'],
@@ -204,8 +210,16 @@ function writeBackup_(db, savedAt, storeName) {
     if (a && a.customerId) actCountById[a.customerId] = (actCountById[a.customerId] || 0) + 1;
   });
   var nameOf = function (id) { return id ? (nameById[id] || '고객 미지정') : '고객 미지정'; };
+  var familyById = {};
+  customers.forEach(function (c) { if (c && c.id) familyById[c.id] = c.family || ''; });
+  var customerFamily_ = function (id) { return id ? (familyById[id] || '') : ''; };
   var s = function (v) { return v == null ? '' : String(v); };
   var n = function (v) { return v === '' || v == null || isNaN(Number(v)) ? '' : Number(v); };
+  /* 유선 리베 1~5 — 새 자료는 wiredRebates, 예전 자료는 rebates 앞 5칸을 씀 */
+  var wiredRebate_ = function (a, i) {
+    var list = isArray_(a.wiredRebates) ? a.wiredRebates : (isArray_(a.rebates) ? a.rebates : []);
+    return list[i];
+  };
 
   var lastDevice = function (c) {
     var list = activations.filter(function (a) { return a && a.customerId === c.id; })
@@ -243,7 +257,7 @@ function writeBackup_(db, savedAt, storeName) {
         return code + (pol && pol.name ? ' ' + pol.name : '');
       }).filter(function (v) { return !!v; });
       return [
-        s(a.id), s(a.type), s(a.customerId), nameOf(a.customerId),
+        s(a.id), s(a.type), s(a.customerId), s(a.wiredCustomerName) || nameOf(a.customerId),
         s(a.device), s(a.plan), s(a.number), s(a.date), s(a.status), s(a.memo),
         s(a.model), s(a.petname), s(a.joinType), s(a.supportType), s(a.segment),
         n(a.listPrice), n(a.commonSupport), n(a.extraSupport), n(a.customerPay),
@@ -262,7 +276,15 @@ function writeBackup_(db, savedAt, storeName) {
         isArray_(a.addons) ? a.addons.join(' / ') : s(a.addons),
         s(a.insurance),
         a.cardDone ? '완료' : '',
-        s(a.cardDoneDate)
+        s(a.cardDoneDate),
+        /* v16 — 유선 전용 열 */
+        s(a.simulCustomerName), s(customerFamily_(a.customerId)),
+        s(a.receivedDate), s(a.installDate), s(a.accessNo), s(a.internet), s(a.wifi), s(a.family),
+        s(a.tv), s(a.stb), s(a.tvAdd1), s(a.tvAdd2), s(a.tvAdd3), s(a.stbAdd1), s(a.stbAdd2), s(a.stbAdd3),
+        a.type === '유선' ? '36개월 (3년)' : '', s(a.contractEnd), s(a.changeDate), s(a.changeProduct),
+        n(wiredRebate_(a, 0)), n(wiredRebate_(a, 1)), n(wiredRebate_(a, 2)), n(wiredRebate_(a, 3)), n(wiredRebate_(a, 4)),
+        a.type === '유선' ? n(a.score) : '',
+        s(a.giftName), n(a.giftAmount), n(a.giftBack), n(a.cashIn), n(a.penaltySupport)
       ];
     });
 

@@ -103,7 +103,9 @@ function renderDashboard(params) {
         '</span><div><span class="stat-label">무선 개통</span><strong class="stat-value">' + st.wireless + '<span>건</span></strong>' + delta(st.wireless, prev.wireless, '건') + '</div></div>' +
       '<div class="stat-card"><span class="stat-ico violet">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M6 10h.01M10 10h.01"/><path d="M17 16h.01"/></svg>' +
-        '</span><div><span class="stat-label">유선 개통</span><strong class="stat-value">' + st.wired + '<span>건</span></strong>' + delta(st.wired, prev.wired, '건') + '</div></div>' +
+        '</span><div><span class="stat-label">유선 개통 (접수월 기준)</span><strong class="stat-value">' + st.wired + '<span>건</span></strong>' + delta(st.wired, prev.wired, '건') +
+        '<span class="stat-delta">유선 점수 ' + st.wiredScore + '점 · 마진 ' + Number(st.wiredMargin).toLocaleString('ko-KR') + '원</span>' +
+        (st.wiredPending ? '<span class="stat-delta">미개통 ' + st.wiredPending + '건은 실적·점수 제외</span>' : '') + '</div></div>' +
       '<div class="stat-card"><span class="stat-ico amber">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/></svg>' +
         '</span><div><span class="stat-label">상담 기록</span><strong class="stat-value">' + st.consults + '<span>건</span></strong>' + delta(st.consults, prev.consults, '건') + '</div></div>' +

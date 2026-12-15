@@ -2043,3 +2043,290 @@ check('관리자는 삭제·초기화를 할 수 있다', function () {
   ok(DB.policies.length > 0, '정책·단가는 유지');
   Auth.logout();
 });
+
+/* ============================================================================
+   20. 유선 개통 (인터넷·TV) 전용 — 계산식 · 월 귀속 · 미개통 제외 · 약갱 D-180
+   ========================================================================== */
+
+check('유선 정산: 리베 1~5 절댓값 합계 · 세금 13.3% · 돌려받기/현금입금/위약금지원', function () {
+  DB = seedData();
+  var rec = { type: '유선', wiredRebates: [200000, 50000, 0, 0, 0], giftAmount: 50000, giftBack: 0, cashIn: 30000, penaltySupport: 20000 };
+  var s = calcWiredSettlement(rec);
+  eq(s.rebateSum, 250000, '리베합계');
+  eq(s.tax, 33250, '세금');
+  eq(s.marginBeforeTax, 200000, '세전 마진');
+  eq(s.margin, 166750, '총마진');
+  rec.giftBack = 50000;
+  eq(calcWiredSettlement(rec).margin, 216750, '사은품돌려받기 가산');
+});
+
+check('유선: 사은품금액만 입력하면 마진이 변하지 않는다', function () {
+  var base = { type: '유선', wiredRebates: [200000, 50000, 0, 0, 0], cashIn: 30000, penaltySupport: 20000 };
+  var before = calcWiredSettlement(base).margin;
+  base.giftAmount = 50000;
+  eq(calcWiredSettlement(base).margin, before, '사은품금액은 계산에 들어가지 않음');
+  eq(calcWiredSettlement(base).giftAmount, 50000, '사은품금액은 저장만');
+});
+
+check('유선: 음수 리베도 절댓값으로 더한다', function () {
+  var s = calcWiredSettlement({ type: '유선', wiredRebates: [-200000, '-50000', 0, 0, 0] });
+  eq(s.rebateSum, 250000);
+  eq(s.tax, 33250);
+  eq(s.margin, 216750);
+});
+
+check('유선: 세금은 리베 합계 전체 13.3% (추가지원금을 빼지 않음)', function () {
+  var rec = { type: '유선', wiredRebates: [250000, 0, 0, 0, 0], extraSupport: 100000, listPrice: 1250000 };
+  eq(calcWiredSettlement(rec).tax, 33250, '유선 세금');
+  var wireless = calcSettlement({ type: '무선', rebates: [250000, 0, 0, 0, 0, 0, 0, 0], payKind: '대납', payAmount: 0 });
+  eq(wireless.tax, 33250, '무선은 대납 0이면 같은 세금');
+  ok(calcSettlement({ type: '무선', rebates: [250000], payKind: '대납', payAmount: 100000 }).tax < 33250, '무선은 대납금액만큼 세금이 줄어듭니다');
+});
+
+check('유선: settleOf 가 유선 전용 계산을 고른다', function () {
+  var wired = settleOf({ type: '유선', wiredRebates: [100000], giftBack: 10000, cashIn: 5000, penaltySupport: 0 });
+  ok(wired.wired === true, '유선 계산');
+  eq(wired.margin, 100000 - 13300 + 10000 - 5000, '유선 총마진');
+  var wireless = settleOf({ type: '무선', rebates: [100000], payKind: '없음' });
+  ok(!wireless.wired, '무선 계산은 그대로');
+  eq(wireless.margin, 100000 - 13300);
+});
+
+check('유선 정산: 예전 자료(rebates 만 있는 건)도 앞 5칸으로 계산된다', function () {
+  var legacy = { id: 'a9', type: '유선', customerId: 'c1', device: '기가 인터넷 + TV', date: '2026-11-10', status: '개통완료', rebates: [100000, 20000, 0, 0, 0, 0, 0, 0], score: 3 };
+  var s = settleOf(legacy);
+  eq(s.rebateSum, 120000);
+  eq(s.tax, 15960);
+  eq(s.margin, 104040);
+  eq(wiredScoreOf(legacy), 3);
+});
+
+check('유선 월 귀속: 접수월 우선 (없으면 개통월)', function () {
+  var a = { type: '유선', receivedDate: '2026-11-28', date: '2026-12-05' };
+  eq(wiredMonthOf(a), '2026-11');
+  ok(actInMonth(a, '2026-11'), '접수월에 잡힘');
+  ok(!actInMonth(a, '2026-12'), '개통월에는 잡히지 않음');
+  eq(wiredMonthOf({ type: '유선', date: '2026-12-05' }), '2026-12', '접수일이 없으면 개통월');
+  eq(actMonthOf(a), '2026-11');
+});
+
+check('유선 미개통(개통일 없음)은 건수·점수·마진에서 빠진다', function () {
+  var done = { id: 'w1', type: '유선', date: '2026-12-09', receivedDate: '2026-12-03', wiredRebates: [200000], score: 5, giftBack: 50000, cashIn: 30000, penaltySupport: 20000 };
+  var pending = { id: 'w2', type: '유선', receivedDate: '2026-12-04', wiredRebates: [300000], score: 9 };
+  var t = actTotals([done, pending]);
+  eq(t.count, 1, '건수');
+  eq(t.skipped, 1, '제외 건수');
+  eq(t.score, 5, '점수');
+  eq(t.margin, 173400, '마진');
+  ok(!wiredIsDone(pending), '미개통');
+  ok(actInMonth(done, '2026-12'), '개통 건은 접수월에 잡힘');
+});
+
+check('대시보드 월별 집계: 유선 건수(미개통 제외)·유선 점수·유선 마진', function () {
+  DB = seedData();
+  DB.activations = [
+    { id: 'w1', type: '유선', date: '2026-12-09', receivedDate: '2026-12-03', wiredRebates: [200000], score: 5, giftBack: 50000, cashIn: 30000, penaltySupport: 20000 },
+    { id: 'w2', type: '유선', receivedDate: '2026-12-04', wiredRebates: [300000], score: 9 },
+    { id: 'w3', type: '유선', receivedDate: '2026-11-28', date: '2026-12-05', wiredRebates: [100000], score: 2 }
+  ];
+  var st = monthlyStats('2026-12');
+  eq(st.wired, 1, '12월 유선 건수');
+  eq(st.wiredScore, 5, '유선 점수');
+  eq(st.wiredMargin, 173400, '유선 마진');
+  eq(st.wiredPending, 1, '미개통');
+  var nov = monthlyStats('2026-11');
+  eq(nov.wired, 1, '접수월이 11월인 건은 11월에');
+  eq(nov.wiredMargin, 86700, '11월 유선 마진');
+});
+
+check('약정만료 D-180: 만료·갱신가능·여유 판정', function () {
+  var today = '2026-12-15';
+  var expired = { type: '유선', date: '2023-12-14' };   // 만료 2026-12-14
+  var dday0 = { type: '유선', date: '2023-12-15' };     // 만료 2026-12-15 (D-day)
+  var edge = { type: '유선', date: '2024-06-13' };      // 만료 2027-06-13 (D-180)
+  var far = { type: '유선', date: '2024-06-14' };       // 만료 2027-06-14 (D-181)
+  eq(wiredContractEnd(expired), '2026-12-14', '개통일 + 3년');
+  eq(wiredRenewalInfo(expired, today).state, '만료');
+  eq(wiredRenewalInfo(expired, today).dday, -1);
+  eq(wiredRenewalInfo(dday0, today).state, '만료');
+  eq(wiredRenewalInfo(edge, today).state, '갱신가능');
+  eq(wiredRenewalInfo(edge, today).dday, 180);
+  eq(wiredRenewalInfo(far, today).state, '여유');
+  ok(!wiredInRenewalWindow(far, today), '181일 남으면 목록에서 제외');
+  ok(wiredInRenewalWindow(edge, today), '180일은 포함');
+  ok(wiredInRenewalWindow(expired, today), '만료 이후도 포함');
+  ok(!wiredInRenewalWindow({ type: '유선', receivedDate: '2026-12-01' }, today), '미개통은 약갱 목록에서 제외');
+  eq(wiredRenewalInfo({ type: '유선', date: '2024-06-14', contractEnd: '2027-03-01' }, today).end, '2027-03-01', '직접 고친 약정만료일 우선');
+});
+
+check('유선 약갱관리 목록: 만료 임박순 정렬', function () {
+  DB = seedData();
+  DB.activations = [
+    { id: 'r1', type: '유선', date: '2024-06-13', wiredRebates: [100000], score: 3 },
+    { id: 'r2', type: '유선', date: '2023-12-14', wiredRebates: [100000], score: 3 },
+    { id: 'r3', type: '유선', date: '2025-06-14', wiredRebates: [100000], score: 3 }
+  ];
+  var list = wiredRenewalList('2026-12-15');
+  eq(list.length, 2, 'D-180 안의 두 건');
+  eq(list[0].id, 'r2', '가장 급한 건이 먼저');
+  eq(list[1].id, 'r1');
+});
+
+check('유선 등록 폼 값 → 저장 자료 (계산·약정만료·상품 요약)', function () {
+  DB = seedData();
+  var fd = fakeFD({
+    customerId: 'c1', wiredCustomerName: '윤서연', number: '01012345678', birth: '1991-01-30', score: '5',
+    receivedDate: '2026-12-03', installDate: '2026-12-07', date: '2026-12-09',
+    accessNo: 'KT-7788', internet: '베이직 신규', wifi: 'GWH', family: '패밀리', tv: 'OTV 베이직', stb: '기가지니4',
+    tvAdd1: '일반전화', wiredRebate1: '200000', wiredRebate2: '50000',
+    giftName: '상품권 5만원', giftAmount: '50000', giftBack: '50000', cashIn: '30000', penaltySupport: '20000',
+    seller: '김유진', memo: 'TV 결합 동판'
+  });
+  var p = wiredPayloadOf(fd, 'c1');
+  eq(p.type, '유선');
+  eq(p.wiredRebates.join(','), '200000,50000,0,0,0');
+  eq(p.rebates.join(','), '200000,50000,0,0,0', '예전 화면 호환용 rebates');
+  eq(p.rebateSum, 250000);
+  eq(p.tax, 33250);
+  eq(p.margin, 216750);
+  eq(p.score, 5);
+  eq(p.status, '개통완료');
+  eq(p.contractMonths, 36);
+  eq(p.contractEnd, '2029-12-09', '개통일 + 3년');
+  eq(p.device, '베이직 신규 + OTV 베이직 + 기가지니4', '상품 요약');
+  eq(p.number, '010-1234-5678');
+  eq(p.giftAmount, 50000);
+  eq(p.giftBack, 50000);
+  eq((p.policyCodes || []).length, 0, '유선은 정책을 쓰지 않음');
+  eq(p.payKind, '없음');
+  eq(p.listPrice, 0);
+
+  var p2 = wiredPayloadOf(fakeFD({ wiredCustomerName: '홍길동', receivedDate: '2026-12-03', date: '' }), '');
+  eq(p2.status, '미개통');
+  eq(p2.contractEnd, '');
+  eq(wiredIsDone(p2), false);
+});
+
+check('유선 저장: 새 고객은 함께 등록하고, 같은 이름·전화는 다시 만들지 않는다', function () {
+  DB = seedData();
+  var c0 = DB.customers[0];
+  eq(ensureWiredCustomer(fakeFD({ wiredCustomerName: c0.name, number: c0.phone }), ''), c0.id, '기존 고객 연결');
+
+  var fdNew = fakeFD({ wiredCustomerName: '유선신규', number: '010-9999-8888', birth: '1988-05-05' });
+  var id = ensureWiredCustomer(fdNew, '');
+  ok(!!id, '새 고객 생성');
+  eq(customerName(id), '유선신규');
+  eq((customerById(id) || {}).birth, '1988-05-05');
+  ensureWiredCustomer(fdNew, '');
+  eq(DB.customers.filter(function (c) { return c.name === '유선신규'; }).length, 1, '중복 생성 없음');
+
+  // 동판을 고르면 그 무선 고객으로 연결됩니다.
+  var wireless = DB.activations.filter(function (a) { return a.type !== '유선' && a.customerId; })[0];
+  ok(!!wireless, '무선 개통 예시');
+  eq(ensureWiredCustomer(fakeFD({ wiredCustomerName: '다른이름', simulActivationId: wireless.id }), ''), wireless.customerId, '동판 고객');
+});
+
+check('유선 저장·수정: DB.activations 에 유선으로 저장하고 중고폰 카드는 만들지 않는다', function () {
+  DB = seedData();
+  var cardsBefore = DB.cards.length;
+  var p = wiredPayloadOf(fakeFD({ wiredCustomerName: '저장고객', number: '010-1111-2222', date: '2026-12-01', wiredRebate1: '100000' }), 'c1');
+  var rec = saveWiredRecord(p, '');
+  ok(!!rec.id, 'id 생성');
+  eq(rec.type, '유선');
+  eq(rec.margin, 86700);
+  ok(Array.isArray(rec.contacts), '컨택 이력 배열');
+  eq(DB.activations.filter(function (a) { return a.id === rec.id; }).length, 1);
+  eq(DB.cards.length, cardsBefore, '중고폰 카드 없음');
+
+  var p2 = wiredPayloadOf(fakeFD({ wiredCustomerName: '저장고객', date: '' }), 'c1');
+  saveWiredRecord(p2, rec.id);
+  var again = DB.activations.filter(function (a) { return a.id === rec.id; })[0];
+  eq(again.status, '미개통', '개통일을 비우면 미개통으로 수정');
+  eq(DB.activations.filter(function (a) { return a.id === rec.id; }).length, 1, '수정은 새로 만들지 않음');
+});
+
+check('예전 유선 자료(migrate)가 오류 없이 열리고 새 유선 필드로 채워진다', function () {
+  var db = seedData();
+  db.activations.push({
+    id: 'old-wired', type: '유선', customerId: 'c1', device: '기가 인터넷 + TV', plan: '프리미엄',
+    number: '02-777-8888', date: '2026-11-10', status: '개통완료', memo: '예전 자료',
+    rebates: [100000, 20000, 0, 0, 0, 0, 0, 0], score: 3, listPrice: 500000
+  });
+  var m = migrate(db);
+  var rec = m.activations.filter(function (a) { return a.id === 'old-wired'; })[0];
+  ok(!!rec, '옛 유선 건 유지');
+  eq(rec.device, '기가 인터넷 + TV', '옛 필드 유지');
+  eq(rec.wiredRebates.join(','), '100000,20000,0,0,0', '유선리베 1~5 로 옮김');
+  ok(Array.isArray(rec.contacts), '컨택 이력 배열');
+  eq(rec.contractMonths, 36);
+  eq(rec.receivedDate, '');
+  var s = settleOf(rec);
+  eq(s.margin, 104040, '옛 유선 건도 유선 계산식으로');
+  eq(wiredMonthOf(rec), '2026-11', '접수일이 없으면 개통월');
+});
+
+check('유선은 실력지표(MRA-00-02) 모수에서 빠진다', function () {
+  DB = seedData();
+  DB.activations = [{ id: 'w1', type: '유선', date: '2026-12-09', receivedDate: '2026-12-03', wiredRebates: [200000], score: 5, device: '' }];
+  var sum = skillSummary('2026-12');
+  eq(sum.baseCount, 0, '유선은 모수·실적이 아님');
+  eq(sum.wirelessPerfCount, 0, '유선은 무선 실적이 아님');
+});
+
+check('유선 개통 화면(render)이 오류 없이 그려지고 무선 정산 칸이 없다', function () {
+  DB = seedData();
+  App.opsTab = '유선 개통';
+  App.opsMonth = monthKey(todayISO());
+  App.wiredPeriod = 'month';
+  App.wiredSort = 'open';
+  App.opsQuery = '';
+  var html = renderOps({ tab: '유선 개통' });
+  ok(html.indexOf('+ 유선 개통') !== -1, '등록 버튼');
+  ok(html.indexOf('총 유선 건수') !== -1, '요약 카드');
+  ok(html.indexOf('유선 약갱관리') !== -1, '약갱 탭');
+  ok(html.indexOf('인터넷') !== -1, '목록 열');
+  ok(html.indexOf('할부원금') === -1, '무선 정산 칸 없음');
+  ok(html.indexOf('리베 합계') === -1, '무선 리베 칸 없음');
+  ok(html.indexOf('미개통 · 실적 제외') !== -1, '미개통 표시');
+});
+
+check('유선 개통 폼(openWiredForm)에 유선 전용 칸만 있다', function () {
+  DB = seedData();
+  var captured = '';
+  var origOpen = openModal;
+  openModal = function (html) { captured = html; };
+  try { openWiredForm(null); } finally { openModal = origOpen; }
+  ok(captured.indexOf('data-form="wired-save"') !== -1, '유선 저장 폼');
+  ok(captured.indexOf('wiredRebate1') !== -1 && captured.indexOf('wiredRebate5') !== -1, '유선리베 1~5');
+  ok(captured.indexOf('사은품돌려받기') !== -1, '사은품돌려받기');
+  ok(captured.indexOf('현금입금') !== -1, '현금입금');
+  ok(captured.indexOf('위약금지원') !== -1, '위약금지원');
+  ok(captured.indexOf('약정만료일') !== -1, '약정만료일');
+  ok(captured.indexOf('동시판매고객') !== -1, '동시판매고객');
+  ok(captured.indexOf('wired-internet-list') !== -1, '인터넷 추천목록');
+  ok(captured.indexOf('가입유형') === -1, '가입유형(010/MNP/기변) 없음');
+  ok(captured.indexOf('출고가') === -1, '출고가 없음');
+  ok(captured.indexOf('할부원금') === -1, '할부원금 없음');
+  ok(captured.indexOf('무선Point') === -1, 'MRA-00-01 무선Point 없음');
+  ok(captured.indexOf('중고폰') === -1, '중고폰 칸 없음');
+  ok(captured.indexOf('제휴카드') === -1, '제휴카드 칸 없음');
+  ok(captured.indexOf('보험') === -1, '보험 없음');
+
+  // 수정: 저장된 유선 건의 값을 그대로 채웁니다.
+  var rec = DB.activations.filter(function (a) { return a.id === 'a3'; })[0];
+  captured = '';
+  origOpen = openModal;
+  openModal = function (html) { captured = html; };
+  try { openWiredForm(rec); } finally { openModal = origOpen; }
+  ok(captured.indexOf('value="200000"') !== -1, '유선리베1 값');
+  ok(captured.indexOf('OTV 에센스') !== -1, 'TV 값');
+});
+
+check('유선 약갱관리 화면이 만료 임박 카드와 이력 버튼을 그린다', function () {
+  DB = seedData();
+  var html = renderOps({ tab: '유선 약갱관리' });
+  ok(html.indexOf('약갱 가능 전체') !== -1, '요약 카드');
+  ok(html.indexOf('wired-renew-card') !== -1, '고객 카드');
+  ok(html.indexOf('이력 쓰기') !== -1, '컨택 이력 버튼');
+  ok(html.indexOf('약정만료 고객') !== -1);
+});

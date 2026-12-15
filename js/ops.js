@@ -9,7 +9,9 @@ VIEWS.ops = { render: renderOps, after: afterOps };
 VIEWS.accessories = { render: renderAccessories, after: afterOps };
 
 /* 개통고객 메뉴에서 보이는 탭 — 악세사리는 별도 메뉴로 분리되었습니다. */
-const OPS_MENU_TABS = ['무선 개통', '유선 개통', '변경·해지·대납', '제휴카드·중고폰'];
+const OPS_MENU_TABS = ['무선 개통', '유선 개통', '유선 약갱관리', '변경·해지·대납', '제휴카드·중고폰'];
+const WIRED_TAB = '유선 개통';
+const WIRED_RENEWAL_TAB = '유선 약갱관리';
 const ACC_TAB = '악세사리';
 const OPS_VIEWS = [
   { key: '전체', label: '전체' },
@@ -78,6 +80,7 @@ function opsAnnualTableHtml(type, year) {
 function opsTabCount(tab) {
   if (tab === '무선 개통') return DB.activations.filter(function (a) { return a.type === '무선'; }).length;
   if (tab === '유선 개통') return DB.activations.filter(function (a) { return a.type === '유선'; }).length;
+  if (tab === WIRED_RENEWAL_TAB) return wiredRenewalList().length;
   if (tab === '변경·해지·대납') return DB.changes.length;
   if (tab === '악세사리') return DB.accessories.length;
   return DB.cards.length;
@@ -86,6 +89,7 @@ function opsTabPending(tab) {
   if (tab === '변경·해지·대납') return DB.changes.filter(function (x) { return x.status === '대기'; }).length;
   if (tab === '악세사리') return DB.accessories.filter(function (x) { return x.status !== '전달완료'; }).length;
   if (tab === '제휴카드·중고폰') return DB.cards.filter(function (x) { return x.status === '미완료'; }).length;
+  if (tab === WIRED_RENEWAL_TAB) return wiredRenewalList().filter(function (a) { return wiredRenewalInfo(a).state === '만료'; }).length;
   return 0;
 }
 function isActTab(tab) { return tab === '무선 개통' || tab === '유선 개통'; }
@@ -114,6 +118,10 @@ function renderOps(params) {
     return '<button class="tab' + (t === tab ? ' active' : '') + '" data-action="ops-tab" data-tab="' + t + '">' + t +
       '<span class="cnt' + (pending ? ' hot' : '') + '">' + opsTabCount(t) + '</span></button>';
   }).join('');
+
+  // 유선은 무선과 다른 전용 화면을 씁니다. (목록·폼·약갱관리 모두 별도)
+  if (tab === WIRED_TAB) return renderWiredOps(tabsHtml, params);
+  if (tab === WIRED_RENEWAL_TAB) return renderWiredRenewal(tabsHtml, params);
 
   const addLabel = {
     '무선 개통': '+ 무선 개통',
@@ -499,7 +507,8 @@ function afterOps() {
     search.oninput = function () {
       App.opsQuery = search.value;
       const rows = document.getElementById('ops-rows');
-      if (rows) rows.innerHTML = opsRows();
+      if (!rows) return;
+      rows.innerHTML = App.opsTab === WIRED_TAB ? wiredRowsHtml() : opsRows();
     };
   }
 }
@@ -587,18 +596,21 @@ CHANGES['ops-kind'] = function (el) {
 
 /* ------------------------------- 등록/수정 ------------------------------- */
 function openOpsForm(kind, id, type) {
-  if (!DB.customers.length) {
-    toast('먼저 고객을 등록해 주세요.', 'error');
-    navigate('customers', {});
-    return;
-  }
   const isActivation = kind === 'activation';
   const rec = id
     ? (kind === 'activation' ? DB.activations : kind === 'change' ? DB.changes : kind === 'accessory' ? DB.accessories : DB.cards).find(function (x) { return x.id === id; })
     : null;
 
   if (isActivation) {
-    openActivationForm(rec, type || (rec ? rec.type : '무선') || '무선');
+    const actType = type || (rec ? rec.type : '무선') || '무선';
+    if (actType === '유선') { openWiredForm(rec); return; }
+    openActivationForm(rec, actType);
+    return;
+  }
+
+  if (!DB.customers.length) {
+    toast('먼저 고객을 등록해 주세요.', 'error');
+    navigate('customers', {});
     return;
   }
 
@@ -1697,7 +1709,7 @@ ACTIONS['ops-delete'] = function (el) {
   const store = kind === 'activation' ? DB.activations : kind === 'change' ? DB.changes : kind === 'accessory' ? DB.accessories : DB.cards;
   const rec = store.find(function (x) { return x.id === id; });
   if (!rec) return;
-  const label = rec.title || rec.device || rec.item || '항목';
+  const label = rec.title || (rec.type === '유선' ? (wiredCustomerNameOf(rec) || '유선 개통') : rec.device) || rec.item || '항목';
   if (!confirmDo('[' + label + '] 항목을 삭제할까요?\n삭제하면 되돌릴 수 없습니다.')) return;
   if (kind === 'activation') deleteActivationRecord(id);
   else if (kind === 'change') DB.changes = DB.changes.filter(function (x) { return x.id !== id; });
@@ -1975,3 +1987,847 @@ function exportActivationsCSV(type, list) {
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   downloadBlob(blob, type + '개통관리_' + todayISO() + '.csv');
 }
+
+/* ============================================================================
+   유선 개통 (인터넷 · TV · WIFI · STB) — 무선과 완전히 분리된 전용 화면
+   ----------------------------------------------------------------------------
+   · 목록(#/ops?tab=유선 개통) · 유선 전용 등록/수정 폼 · 유선 약갱관리
+   · 계산·귀속 규칙은 core.js 의 calcWiredSettlement · wiredMonthOf 를 그대로 씁니다.
+   · 유선은 정책·단가표·무선Point·단말기·가입유형(010/MNP/기변)을 쓰지 않습니다.
+   ========================================================================== */
+
+const WIRED_SORTS = [
+  { value: 'open', label: '개통일 최신순' },
+  { value: 'install', label: '가설일정 최신순' },
+  { value: 'received', label: '접수일 최신순' },
+  { value: 'expiry', label: '약정만료 임박순' }
+];
+
+function wiredAll() {
+  return (DB.activations || []).filter(function (a) { return a && a.type === '유선'; });
+}
+function wiredCustomerNameOf(a) {
+  a = a || {};
+  const manual = String(a.wiredCustomerName || '').trim();
+  if (manual) return manual;
+  if (a.customerId && customerById(a.customerId)) return customerName(a.customerId);
+  return '';
+}
+function wiredPhoneOf(a) {
+  a = a || {};
+  const phone = String(a.number || '').trim() || String((customerById(a.customerId) || {}).phone || '');
+  return formatPhone(phone);
+}
+function wiredBirthOf(a) {
+  a = a || {};
+  return String(a.birth || (customerById(a.customerId) || {}).birth || '').slice(0, 10);
+}
+function ageOf(birth) {
+  if (!birth) return '';
+  const b = parseISO(birth);
+  const t = parseISO(todayISO());
+  let age = t.getFullYear() - b.getFullYear();
+  const m = t.getMonth() - b.getMonth();
+  if (m < 0 || (m === 0 && t.getDate() < b.getDate())) age -= 1;
+  return age >= 0 && age < 130 ? '만 ' + age + '세' : '';
+}
+/* 동판(동시판매)으로 이어진 무선 고객 + 그 고객의 가족 */
+function wiredLinkedNames(a) {
+  a = a || {};
+  const names = [];
+  const simul = String(a.simulCustomerName || '').trim();
+  if (simul) names.push(simul);
+  const c = customerById(a.customerId);
+  if (c) {
+    if (c.name && names.indexOf(c.name) === -1) names.push(c.name);
+    String(c.family || '').split(/[,，、·\/]/).forEach(function (v) {
+      const t = v.trim();
+      if (t && names.indexOf(t) === -1) names.push(t);
+    });
+  }
+  return names;
+}
+function wiredLinkedText(a) {
+  const names = wiredLinkedNames(a).slice(1);
+  if (!names.length) return '';
+  return '가족 ' + names.length + '명 · ' + names.join(', ');
+}
+function wiredMatch(a, q) {
+  const s = String(q || '').trim();
+  if (!s) return true;
+  const hay = [
+    wiredCustomerNameOf(a), a.number, a.accessNo, a.internet, a.wifi, a.tv, a.stb,
+    a.tvAdd1, a.tvAdd2, a.tvAdd3, a.stbAdd1, a.stbAdd2, a.stbAdd3,
+    a.giftName, a.seller, a.memo, a.simulCustomerName,
+    a.receivedDate, a.date, a.installDate, a.changeProduct,
+    wiredLinkedNames(a).join(' ')
+  ].join(' ');
+  if (hay.indexOf(s) !== -1) return true;
+  const d = digits(s);
+  if (d && d.length >= 3 && digits(a.number).indexOf(d) !== -1) return true;
+  return false;
+}
+function wiredSortList(list) {
+  const sort = App.wiredSort || 'open';
+  const arr = list.slice();
+  const keyOf = function (a, field) { return String(a[field] || ''); };
+  return arr.sort(function (a, b) {
+    if (sort === 'expiry') {
+      const ae = wiredContractEnd(a) || '9999-12-31';
+      const be = wiredContractEnd(b) || '9999-12-31';
+      if (ae !== be) return ae.localeCompare(be);
+    } else if (sort === 'install') {
+      const av = keyOf(a, 'installDate') || keyOf(a, 'date');
+      const bv = keyOf(b, 'installDate') || keyOf(b, 'date');
+      if (av !== bv) return bv.localeCompare(av);
+    } else if (sort === 'received') {
+      const av = keyOf(a, 'receivedDate') || keyOf(a, 'date');
+      const bv = keyOf(b, 'receivedDate') || keyOf(b, 'date');
+      if (av !== bv) return bv.localeCompare(av);
+    } else {
+      const av = keyOf(a, 'date');
+      const bv = keyOf(b, 'date');
+      if (av !== bv) return bv.localeCompare(av);
+    }
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+}
+function wiredList(month) {
+  const key = String(month || App.opsMonth || monthKey(todayISO()));
+  let list = wiredAll();
+  if (App.wiredPeriod !== 'all') list = list.filter(function (a) { return wiredMonthOf(a) === key; });
+  const q = String(App.opsQuery || '').trim();
+  if (q) list = list.filter(function (a) { return wiredMatch(a, q); });
+  return wiredSortList(list);
+}
+function wiredRenewalList(todayIso) {
+  const day = String(todayIso || todayISO()).slice(0, 10);
+  return wiredAll()
+    .filter(function (a) { return wiredInRenewalWindow(a, day); })
+    .sort(function (a, b) {
+      const ad = wiredRenewalInfo(a, day).dday;
+      const bd = wiredRenewalInfo(b, day).dday;
+      return (ad == null ? 999999 : ad) - (bd == null ? 999999 : bd);
+    });
+}
+
+/* ------------------------------- 요약 카드 ------------------------------- */
+function wiredSummaryHtml(month) {
+  const all = wiredAll();
+  const done = all.filter(wiredIsDone);
+  const pending = all.length - done.length;
+  const monthList = done.filter(function (a) { return wiredMonthOf(a) === month; });
+  const t = actTotals(monthList);
+  const avg = monthList.length ? Math.round(t.score / monthList.length * 10) / 10 : 0;
+  return '<div class="stat-grid">' +
+    '<div class="stat-card"><div><span class="stat-label">총 유선 건수</span><strong class="stat-value">' + done.length + '<span>건</span></strong>' +
+      '<span class="stat-delta">' + (pending ? '미개통 ' + pending + '건 제외 · 전체 ' + all.length + '건' : '미개통 없음 · 전체 ' + all.length + '건') + '</span></div></div>' +
+    '<div class="stat-card"><div><span class="stat-label">' + esc(monthLabel(month)) + ' 유선 건수</span><strong class="stat-value">' + monthList.length + '<span>건</span></strong>' +
+      '<span class="stat-delta">접수월 기준 · 개통일 있는 건</span></div></div>' +
+    '<div class="stat-card"><div><span class="stat-label">유선 점수 합계</span><strong class="stat-value">' + t.score + '<span>점</span></strong>' +
+      '<span class="stat-delta">' + esc(monthLabel(month)) + ' · 건당 평균 ' + avg + '점</span></div></div>' +
+    '<div class="stat-card"><div><span class="stat-label">최종 마진 합계</span><strong class="stat-value ' + (t.margin < 0 ? 'neg' : '') + '">' + Number(t.margin).toLocaleString('ko-KR') + '<span>원</span></strong>' +
+      '<span class="stat-delta">리베 ' + Number(t.rebate).toLocaleString('ko-KR') + '원 · 세금 ' + Number(t.tax).toLocaleString('ko-KR') + '원</span></div></div>' +
+    '</div>';
+}
+
+/* ------------------------------ 유선 개통 화면 ------------------------------ */
+function renderWiredOps(tabsHtml, params) {
+  App.opsTab = WIRED_TAB;
+  const month = /^\d{4}-\d{2}$/.test(String(params.month || '')) ? params.month : (App.opsMonth || monthKey(todayISO()));
+  App.opsMonth = month;
+  if (params.sort) App.wiredSort = params.sort;
+  if (!App.wiredSort) App.wiredSort = 'open';
+  if (params.period) App.wiredPeriod = params.period === 'all' ? 'all' : 'month';
+  if (!App.wiredPeriod) App.wiredPeriod = 'month';
+
+  const periodChip = function (key, label) {
+    return '<button class="chip' + (App.wiredPeriod === key ? ' active' : '') + '" data-action="wired-period" data-period="' + key + '">' + label + '</button>';
+  };
+
+  return '' +
+    '<section class="page-head">' +
+      '<div><h2>개통고객</h2><p class="page-sub">인터넷·TV 유선 개통을 등록하고 접수일 · 가설일정 · 개통일과 월별 점수·마진을 확인합니다. 실적·점수는 개통일이 있는 건만 반영하고, 접수월과 개통월이 다르면 접수월로 잡힙니다.</p></div>' +
+      '<div class="head-actions">' +
+        '<button class="btn small ghost" data-action="wired-refresh">↻ 새로고침</button>' +
+        '<button class="btn primary" data-action="ops-add" data-kind="activation" data-type="유선">+ 유선 개통</button>' +
+      '</div>' +
+    '</section>' +
+    '<div class="tabs">' + tabsHtml + '</div>' +
+    '<section class="view-bar wired-toolbar">' +
+      '<div class="month-nav">' +
+        '<button data-action="wired-month" data-delta="-1" aria-label="이전 달">‹</button>' +
+        '<strong>' + monthLabel(month) + '</strong>' +
+        '<button data-action="wired-month" data-delta="1" aria-label="다음 달">›</button>' +
+        '<input class="month-input" type="month" data-change="wired-month-pick" value="' + esc(month) + '" aria-label="조회 월">' +
+        '<button class="today-btn" data-action="wired-this-month">이번 달</button>' +
+      '</div>' +
+      '<div class="view-switch">' + periodChip('month', '선택 월') + periodChip('all', '전체') + '</div>' +
+      '<label class="wired-sort"><span>정렬</span><select data-change="wired-sort">' +
+        WIRED_SORTS.map(function (s) {
+          return '<option value="' + s.value + '"' + ((App.wiredSort || 'open') === s.value ? ' selected' : '') + '>' + esc(s.label) + '</option>';
+        }).join('') +
+      '</select></label>' +
+    '</section>' +
+    wiredSummaryHtml(month) +
+    '<section class="card">' +
+      '<div class="filter-bar">' +
+        '<div class="filter-chips"><span class="muted-text" style="font-size:12px">유선은 정책·단가표 대신 유선리베 1~5를 직접 적습니다.</span></div>' +
+        '<div class="right"><input class="search-input" id="ops-search" type="search" placeholder="고객명 · 전화번호 · 인터넷 · TV · 판매자 · 비고" value="' + esc(App.opsQuery || '') + '" aria-label="유선 개통 검색"></div>' +
+      '</div>' +
+      '<div class="table-wrap">' + wiredTableHtml() + '</div>' +
+    '</section>';
+}
+
+function wiredTableHtml() {
+  const head = ['', '접수일', '개통일', '고객명', '전화번호', '인터넷', 'TV', '점수', '최종 마진'];
+  return '<table class="table wired-table"><thead><tr>' + head.map(function (h, i) {
+    return '<th' + (i === 0 ? ' style="width:34px"' : '') + (i === head.length - 1 ? ' style="text-align:right"' : '') + '>' + h + '</th>';
+  }).join('') + '</tr></thead><tbody id="ops-rows">' + wiredRowsHtml() + '</tbody></table>';
+}
+
+function wiredDetailItem(label, value) {
+  return '<div class="wd-item"><span>' + esc(label) + '</span><strong>' + (value === '' || value == null ? '<span class="muted-text">—</span>' : value) + '</strong></div>';
+}
+
+function wiredRowsHtml() {
+  const month = App.opsMonth || monthKey(todayISO());
+  const list = wiredList(month);
+  if (!list.length) {
+    return '<tr><td colspan="9" style="padding:0">' + emptyState('🌐', '등록된 유선 개통이 없습니다',
+      '인터넷·TV 유선 개통을 등록하면 접수월 실적·점수와 3년 약정만료(약갱)까지 한 번에 관리됩니다.',
+      '<button class="btn primary small" data-action="ops-add" data-kind="activation" data-type="유선">+ 유선 개통 등록</button>') + '</td></tr>';
+  }
+  return list.map(function (a) {
+    const s = calcWiredSettlement(a);
+    const done = wiredIsDone(a);
+    const name = wiredCustomerNameOf(a);
+    const phone = wiredPhoneOf(a);
+    const birth = wiredBirthOf(a);
+    const score = wiredScoreOf(a);
+    const renew = wiredRenewalInfo(a);
+    const rebateText = s.rebates.filter(function (v) { return v; }).map(function (v) { return Math.abs(v).toLocaleString('ko-KR'); }).join(' + ');
+    const addText = function (keys) {
+      return keys.map(function (k) { return String(a[k] || '').trim(); }).filter(Boolean).join(' · ');
+    };
+    const giftText = [String(a.giftName || '').trim(), amountNum(a.giftAmount) ? Number(amountNum(a.giftAmount)).toLocaleString('ko-KR') + '원' : '']
+      .filter(Boolean).join(' · ');
+
+    return '<tr class="wired-row' + (done ? '' : ' row-pending') + '">' +
+        '<td class="wired-toggle-cell"><button type="button" class="icon-mini wired-toggle" data-action="wired-expand" aria-label="상세 펼침">›</button></td>' +
+        '<td data-label="접수일" class="nowrap">' + fmtDate(a.receivedDate) + '</td>' +
+        '<td data-label="개통일" class="nowrap">' + (done ? fmtDate(a.date) : '<span class="badge warn no-dot" title="개통일자가 없어 실적·점수에 반영되지 않습니다">- 미개통 · 실적 제외</span>') + '</td>' +
+        '<td data-label="고객명" class="cell-main"><div class="cc-name">' + esc(name || '—') + '</div>' +
+          (String(a.simulCustomerName || '').trim() ? '<div class="muted-text" style="font-size:11px">동판 · ' + esc(a.simulCustomerName) + '</div>' : '') + '</td>' +
+        '<td data-label="전화번호" class="nowrap">' + (phone ? esc(phone) : '<span class="muted-text">—</span>') +
+          (birth ? '<div class="muted-text" style="font-size:11px">' + esc(fmtDate(birth)) + (ageOf(birth) ? ' (' + ageOf(birth).replace('만 ', '') + ')' : '') + '</div>' : '') + '</td>' +
+        '<td data-label="인터넷">' + (String(a.internet || '').trim() ? esc(a.internet) : '<span class="muted-text">—</span>') +
+          (String(a.wifi || '').trim() ? '<div class="muted-text" style="font-size:11px">WIFI ' + esc(a.wifi) + '</div>' : '') + '</td>' +
+        '<td data-label="TV">' + (String(a.tv || '').trim() ? esc(a.tv) : '<span class="muted-text">—</span>') +
+          (String(a.stb || '').trim() ? '<div class="muted-text" style="font-size:11px">' + esc(a.stb) + '</div>' : '') + '</td>' +
+        '<td data-label="점수" class="num nowrap">' + (done ? score + '점' : '<span class="muted-text">—</span>') + '</td>' +
+        '<td data-label="최종 마진" class="num nowrap">' + (done ? moneyCell(s.margin, true) : '<span class="muted-text">—</span>') + '</td>' +
+      '</tr>' +
+      '<tr class="wired-detail-row" hidden><td colspan="9"><div class="wired-detail-box">' +
+        wiredDetailItem('가설일정', a.installDate ? esc(fmtDate(a.installDate)) : '') +
+        wiredDetailItem('STB', esc(a.stb || '')) +
+        wiredDetailItem('약정', '36개월 (3년)') +
+        wiredDetailItem('약정만료', wiredContractEnd(a) ? esc(fmtDate(wiredContractEnd(a))) + (renew.state && renew.state !== '여유' ? ' <span class="badge ' + renew.tone + ' no-dot">' + esc(renew.state) + '</span>' : '') : '') +
+        wiredDetailItem('사은품', esc(giftText)) +
+        wiredDetailItem('판매자', esc(a.seller || '')) +
+        wiredDetailItem('연결가족', esc(wiredLinkedText(a) || a.simulCustomerName || '')) +
+        wiredDetailItem('비고', esc(a.memo || '')) +
+        wiredDetailItem('접속번호', esc(a.accessNo || '')) +
+        wiredDetailItem('WIFI', esc(a.wifi || '')) +
+        wiredDetailItem('패밀리여부', esc(a.family || '')) +
+        wiredDetailItem('TV 추가단말', esc(addText(['tvAdd1', 'tvAdd2', 'tvAdd3']))) +
+        wiredDetailItem('STB 추가단말', esc(addText(['stbAdd1', 'stbAdd2', 'stbAdd3']))) +
+        wiredDetailItem('유선리베', esc(rebateText) + (rebateText ? '원' : '')) +
+        wiredDetailItem('세금 (13.3%)', Number(s.tax).toLocaleString('ko-KR') + '원') +
+        wiredDetailItem('사은품돌려받기', s.giftBack ? Number(s.giftBack).toLocaleString('ko-KR') + '원' : '') +
+        wiredDetailItem('현금입금', s.cashIn ? Number(s.cashIn).toLocaleString('ko-KR') + '원' : '') +
+        wiredDetailItem('위약금지원', s.penaltySupport ? Number(s.penaltySupport).toLocaleString('ko-KR') + '원' : '') +
+        wiredDetailItem('변경', [a.changeDate ? fmtDate(a.changeDate) : '', a.changeProduct || ''].filter(Boolean).join(' · ')) +
+        '<div class="wd-actions">' +
+          (a.customerId ? '<button type="button" class="btn ghost small" data-action="wired-view" data-id="' + a.id + '">고객 보기</button>' : '') +
+          '<button type="button" class="btn small" data-action="ops-edit" data-kind="activation" data-id="' + a.id + '">수정</button>' +
+          (isAdmin() ? '<button type="button" class="btn ghost small" data-action="ops-delete" data-kind="activation" data-id="' + a.id + '">삭제</button>' : '') +
+        '</div>' +
+      '</div></td></tr>';
+  }).join('');
+}
+
+/* ------------------------------ 유선 약갱관리 ------------------------------ */
+function renderWiredRenewal(tabsHtml) {
+  App.opsTab = WIRED_RENEWAL_TAB;
+  const today = todayISO();
+  const list = wiredRenewalList(today);
+  const expired = list.filter(function (a) { return wiredRenewalInfo(a, today).state === '만료'; });
+  const openable = list.filter(function (a) { return wiredRenewalInfo(a, today).state === '갱신가능'; });
+  const linked = list.filter(function (a) { return !!(a.simulActivationId || wiredLinkedNames(a).length > 1); });
+
+  const cards = list.length ? list.map(function (a) { return wiredRenewalCardHtml(a, today); }).join('')
+    : emptyState('🔄', '약정만료 180일 안에 들어온 유선 고객이 없습니다',
+      '개통일 + 3년(약정만료일)을 기준으로 만료 180일 전부터 만료 이후 고객이 이곳에 모입니다.',
+      '<button class="btn primary small" data-action="ops-add" data-kind="activation" data-type="유선">+ 유선 개통 등록</button>');
+
+  return '' +
+    '<section class="page-head">' +
+      '<div><h2>개통고객</h2><p class="page-sub">3년 약정 기준 만료 180일(6개월) 전부터 만료 이후까지 약정갱신이 가능한 유선 고객을 모아 봅니다. 카드에서 컨택 이력을 남기고 갱신 영업을 이어가세요.</p></div>' +
+      '<div class="head-actions"><button class="btn primary" data-action="ops-add" data-kind="activation" data-type="유선">+ 유선 개통</button></div>' +
+    '</section>' +
+    '<div class="tabs">' + tabsHtml + '</div>' +
+    '<div class="stat-grid">' +
+      '<div class="stat-card"><div><span class="stat-label">약갱 가능 전체</span><strong class="stat-value">' + list.length + '<span>건</span></strong><span class="stat-delta">만료 180일 이내 · 만료 이후</span></div></div>' +
+      '<div class="stat-card"><div><span class="stat-label">약정만료 고객</span><strong class="stat-value" style="color:var(--danger)">' + expired.length + '<span>건</span></strong><span class="stat-delta">약정 기간이 지난 고객</span></div></div>' +
+      '<div class="stat-card"><div><span class="stat-label">갱신가능 (D-180)</span><strong class="stat-value">' + openable.length + '<span>건</span></strong><span class="stat-delta">만료 전 180일 이내</span></div></div>' +
+      '<div class="stat-card"><div><span class="stat-label">가족 연결 보유</span><strong class="stat-value">' + linked.length + '<span>건</span></strong><span class="stat-delta">동판·가족이 함께 묶인 고객</span></div></div>' +
+    '</div>' +
+    '<div class="wired-renew-grid">' + cards + '</div>';
+}
+
+function wiredRenewalCardHtml(a, today) {
+  const info = wiredRenewalInfo(a, today);
+  const name = wiredCustomerNameOf(a);
+  const phone = wiredPhoneOf(a);
+  const birth = wiredBirthOf(a);
+  const s = calcWiredSettlement(a);
+  const contacts = Array.isArray(a.contacts) ? a.contacts : [];
+  const products = [a.internet, a.wifi, a.tv, a.stb].map(function (v) { return String(v || '').trim(); }).filter(Boolean);
+  const history = contacts.slice(0, 2).map(function (c) {
+    return '<li><span class="dl-date">' + esc(fmtDate(c.date)) + '</span><span class="dl-main"><span>' + esc(c.text) + '</span></span></li>';
+  }).join('');
+  return '<article class="wired-renew-card">' +
+    '<div class="wrc-head"><strong>' + esc(name || '고객 미지정') + '</strong>' +
+      '<span class="badge ' + (info.state === '만료' ? 'danger' : 'info') + ' no-dot">' + (info.state === '만료' ? '만료 · 갱신가능' : info.label) + '</span></div>' +
+    '<div class="wrc-meta">' +
+      (phone ? '<a href="tel:' + esc(digits(phone)) + '">' + esc(phone) + '</a>' : '<span class="muted-text">전화번호 없음</span>') +
+      (birth ? ' · ' + esc(ageOf(birth)) : '') +
+    '</div>' +
+    '<div class="wrc-products">' + (products.length ? esc(products.join(' · ')) : '<span class="muted-text">상품 미입력</span>') + '</div>' +
+    '<div class="wrc-dates">접수 ' + esc(fmtDate(a.receivedDate)) + ' · 개통 ' + esc(fmtDate(a.date)) + ' · 만료 ' + esc(fmtDate(info.end)) +
+      '<strong class="' + (info.tone === 'danger' ? 'neg' : '') + '">' + esc(info.label) + '</strong></div>' +
+    '<div class="wrc-money"><span>점수 ' + wiredScoreOf(a) + '점</span><span>최종 마진 ' + Number(s.margin).toLocaleString('ko-KR') + '원</span>' +
+      (String(a.seller || '').trim() ? '<span>판매자 ' + esc(a.seller) + '</span>' : '') + '</div>' +
+    (history ? '<ul class="wrc-history">' + history + '</ul>' : '') +
+    '<div class="wrc-foot">' +
+      '<button type="button" class="btn small" data-action="wired-contact" data-id="' + a.id + '">이력 쓰기</button>' +
+      '<span class="muted-text">이력 ' + contacts.length + '건</span>' +
+      (a.customerId ? '<button type="button" class="btn ghost small" data-action="wired-view" data-id="' + a.id + '">고객 보기</button>' : '') +
+      '<button type="button" class="btn ghost small" data-action="ops-edit" data-kind="activation" data-id="' + a.id + '">수정 ›</button>' +
+    '</div>' +
+  '</article>';
+}
+
+/* --------------------------- 유선 등록/수정 폼 --------------------------- */
+function wiredSuggestField(label, name, value, listId, opts) {
+  opts = opts || {};
+  return '<label class="field' + (opts.full ? ' full' : '') + '"><span>' + esc(label) + (opts.required ? ' <em>*</em>' : '') + '</span>' +
+    '<input type="text" name="' + esc(name) + '" value="' + esc(value == null ? '' : value) + '"' + (listId ? ' list="' + listId + '"' : '') + ' autocomplete="off"' +
+    (opts.required ? ' required' : '') +
+    (opts.placeholder ? ' placeholder="' + esc(opts.placeholder) + '"' : '') + ' data-live="wired">' +
+    (opts.hint ? '<span class="hint">' + esc(opts.hint) + '</span>' : '') + '</label>';
+}
+function wiredMoneyField(label, name, value, opts) {
+  opts = opts || {};
+  return '<label class="field"><span>' + esc(label) + '</span>' +
+    '<input type="text" name="' + esc(name) + '" value="' + esc(value == null ? '' : value) + '" inputmode="numeric" data-live="wired"' +
+    (opts.placeholder ? ' placeholder="' + esc(opts.placeholder) + '"' : '') + '>' +
+    (opts.hint ? '<span class="hint">' + esc(opts.hint) + '</span>' : '') + '</label>';
+}
+function wiredDatalistsHtml() {
+  const dl = function (id, list) {
+    return '<datalist id="' + id + '">' + list.map(function (v) { return '<option value="' + esc(v) + '"></option>'; }).join('') + '</datalist>';
+  };
+  return dl('wired-internet-list', WIRED_INTERNET_SUGGEST) +
+    dl('wired-wifi-list', WIRED_WIFI_SUGGEST) +
+    dl('wired-tv-list', WIRED_TV_SUGGEST) +
+    dl('wired-stb-list', WIRED_STB_SUGGEST) +
+    dl('wired-tv-add-list', WIRED_TV_ADD_SUGGEST) +
+    dl('wired-stb-add-list', WIRED_STB_ADD_SUGGEST);
+}
+/* 동시판매고객(동판) 후보 — 최근 무선 개통 고객 */
+function wiredSimulOptionsHtml(selectedId) {
+  const seen = {};
+  const rows = [];
+  (DB.activations || [])
+    .filter(function (a) { return a && a.type !== '유선' && a.customerId && customerById(a.customerId); })
+    .sort(byDateDesc('date'))
+    .forEach(function (a) {
+      if (seen[a.customerId]) return;
+      seen[a.customerId] = true;
+      rows.push({ id: a.id, customerId: a.customerId, label: customerName(a.customerId) + ' · ' + formatPhone((customerById(a.customerId) || {}).phone || '') + ' · ' + (a.device || '') });
+    });
+  return '<option value="">선택 안 함 (단독 유선)</option>' + rows.map(function (r) {
+    return '<option value="' + esc(r.id) + '"' + (r.id === selectedId ? ' selected' : '') + '>' + esc(r.label) + '</option>';
+  }).join('');
+}
+
+function openWiredForm(rec) {
+  const a = rec || {};
+  const rebates = wiredRebatesOf(a);
+  const isNew = !rec;
+  const month = App.opsMonth || monthKey(todayISO());
+  const receivedDate = a.receivedDate || (isNew ? todayISO() : '');
+  const openDate = a.date || (isNew ? todayISO() : '');
+  const installDate = a.installDate || '';
+  const endAuto = openDate ? addYearsISO(openDate, 3) : '';
+  const contractEnd = wiredContractEnd(a);
+  const legacy = !!rec && !String(a.wiredCustomerName || '').trim() && !String(a.internet || '').trim();
+  const score = rec ? wiredScoreOf(rec) : '';
+
+  const body = '' +
+    '<div class="modal-head"><div style="flex:1"><h3>유선 개통 ' + (rec ? '수정' : '등록') + '</h3>' +
+      '<p>인터넷·TV 유선 전용 폼입니다. 개통일자를 비워 두면 미개통으로 저장되어 실적·점수에 반영되지 않습니다.</p></div>' +
+      '<button type="button" class="modal-close" data-close aria-label="닫기">✕</button></div>' +
+    '<form data-form="wired-save" data-id="' + (rec ? rec.id : '') + '">' +
+      '<div class="modal-body">' +
+        (legacy ? '<p class="wired-note">예전에 무선 폼으로 저장한 유선 건입니다. 지금 보이는 칸을 채워 저장하면 유선 전용 자료로 바뀝니다.</p>' : '') +
+        '<p class="section-label">고객</p>' +
+        '<div class="form-grid three">' +
+          '<label class="field full"><span>동시판매고객 (동판)</span><select name="simulActivationId" data-change="wired-simul">' + wiredSimulOptionsHtml(a.simulActivationId) + '</select>' +
+            '<span class="hint">휴대폰 개통 고객을 고르면 고객·가족까지 함께 연결되고, 이름·전화·생년월일이 채워집니다.</span></label>' +
+          '<label class="field"><span>유선고객명 <em>*</em></span>' +
+            '<input type="text" name="wiredCustomerName" value="' + esc(wiredCustomerNameOf(a)) + '" required autocomplete="off" data-live="wired" placeholder="예) 윤서연">' +
+            '<span class="hint">고객관리에 없는 이름·전화면 저장할 때 새 고객으로 함께 등록됩니다.</span></label>' +
+          '<label class="field"><span>전화번호</span><input type="tel" name="number" value="' + esc(a.number || (a.customerId ? (customerById(a.customerId) || {}).phone || '' : '')) + '" autocomplete="off" data-live="wired" placeholder="010-0000-0000"></label>' +
+          '<label class="field"><span>생년월일</span><input type="date" name="birth" value="' + esc(wiredBirthOf(a)) + '" data-live="wired"></label>' +
+        '</div>' +
+        '<input type="hidden" name="customerId" value="' + esc(a.customerId || '') + '">' +
+
+        '<p class="section-label">일정 · 점수</p>' +
+        '<div class="form-grid three">' +
+          '<label class="field"><span>점수 (유선점수)</span><input type="text" name="score" value="' + esc(score) + '" inputmode="decimal" data-live="wired" autocomplete="off" placeholder="예) 5">' +
+            '<span class="hint">유선은 자동 계산 없이 직접 적습니다.</span></label>' +
+          '<label class="field"><span>접수일자</span><input type="date" name="receivedDate" value="' + esc(receivedDate) + '" data-live="wired">' +
+            '<span class="hint">실적·점수가 잡히는 월(접수월)입니다.</span></label>' +
+          '<label class="field"><span>가설일자</span><input type="date" name="installDate" value="' + esc(installDate) + '" data-live="wired"></label>' +
+          '<label class="field"><span>개통일자</span><input type="date" name="date" value="' + esc(openDate) + '" data-live="wired">' +
+            '<span class="hint">비우면 미개통 · 실적 제외. 넣으면 접수월 실적·점수로 잡힙니다.</span></label>' +
+        '</div>' +
+
+        '<p class="section-label">상품</p>' +
+        '<div class="form-grid three">' +
+          wiredSuggestField('접속번호', 'accessNo', a.accessNo, '', { placeholder: 'KT 인터넷 접속번호' }) +
+          wiredSuggestField('인터넷', 'internet', a.internet, 'wired-internet-list', { placeholder: '베이직 신규' }) +
+          wiredSuggestField('WIFI', 'wifi', a.wifi, 'wired-wifi-list', { placeholder: 'GWH · 7D · BUDDY' }) +
+          selectField('패밀리여부', 'family', a.family || '', WIRED_FAMILY_OPTIONS) +
+          wiredSuggestField('TV', 'tv', a.tv, 'wired-tv-list', { placeholder: 'OTV 베이직' }) +
+          wiredSuggestField('STB', 'stb', a.stb, 'wired-stb-list', { placeholder: '기가지니3' }) +
+          wiredSuggestField('TV추가단말1', 'tvAdd1', a.tvAdd1, 'wired-tv-add-list') +
+          wiredSuggestField('STB추가단말1', 'stbAdd1', a.stbAdd1, 'wired-stb-add-list') +
+          wiredSuggestField('TV추가단말2', 'tvAdd2', a.tvAdd2, '') +
+          wiredSuggestField('STB추가단말2', 'stbAdd2', a.stbAdd2, '') +
+          wiredSuggestField('TV추가단말3', 'tvAdd3', a.tvAdd3, '') +
+          wiredSuggestField('STB추가단말3', 'stbAdd3', a.stbAdd3, '') +
+        '</div>' +
+        wiredDatalistsHtml() +
+
+        '<p class="section-label">약정 (3년 고정)</p>' +
+        '<div class="form-grid three">' +
+          '<label class="field"><span>약정기간</span><span class="calc-value">36개월 (3년)</span><span class="hint">유선은 3년 약정으로 고정입니다.</span></label>' +
+          '<label class="field"><span>약정만료일</span><input type="date" name="contractEnd" value="' + esc(contractEnd) + '" data-auto-value="' + esc(endAuto) + '" data-live="wired">' +
+            '<span class="hint">개통일 + 3년으로 자동 계산 · 직접 고칠 수 있습니다.</span></label>' +
+          '<label class="field"><span>변경날짜</span><input type="date" name="changeDate" value="' + esc(String(a.changeDate || '').slice(0, 10)) + '" data-live="wired"></label>' +
+          '<label class="field"><span>변경상품</span><input type="text" name="changeProduct" value="' + esc(a.changeProduct || '') + '" autocomplete="off" data-live="wired" placeholder="약정갱신 시 바꾼 상품"></label>' +
+        '</div>' +
+        textareaField('비고', 'memo', a.memo, { rows: 2, placeholder: '예) TV 결합 동판 / 설치 요청 사항' }) +
+
+        '<p class="section-label">정산 <span class="muted" style="font-weight:500">(유선리베 1~5 · 세금 13.3%)</span></p>' +
+        '<div class="settle-grid">' +
+          '<div class="settle-form">' +
+            '<div class="form-grid three">' +
+              wiredMoneyField('유선리베1', 'wiredRebate1', rebates[0], { placeholder: '200,000' }) +
+              wiredMoneyField('유선리베2', 'wiredRebate2', rebates[1], { placeholder: '50,000' }) +
+              wiredMoneyField('유선리베3', 'wiredRebate3', rebates[2], { placeholder: '0' }) +
+              wiredMoneyField('유선리베4', 'wiredRebate4', rebates[3], { placeholder: '0' }) +
+              wiredMoneyField('유선리베5', 'wiredRebate5', rebates[4], { placeholder: '0' }) +
+              '<label class="field"><span>판매자</span><input type="text" name="seller" value="' + esc(a.seller || '') + '" autocomplete="off" data-live="wired" placeholder="예) 김유진"></label>' +
+              '<label class="field"><span>사은품</span><input type="text" name="giftName" value="' + esc(a.giftName || '') + '" autocomplete="off" data-live="wired" placeholder="예) 상품권 5만원"></label>' +
+              wiredMoneyField('사은품금액', 'giftAmount', a.giftAmount, { placeholder: '50,000', hint: '마진에 바로 들어가지 않습니다(돌려받기 금액만 +).' }) +
+              '<label class="field"><span>사은품돌려받기</span>' +
+                '<input type="text" name="giftBack" value="' + esc(a.giftBack || '') + '" inputmode="numeric" data-live="wired" placeholder="돌려받은 사은품 금액 (원)">' +
+                '<span class="wired-inline-btns"><button type="button" class="btn ghost small" data-action="wired-gift-copy">사은품금액 그대로</button><button type="button" class="btn ghost small" data-action="wired-gift-clear">비우기</button></span></label>' +
+              wiredMoneyField('현금입금', 'cashIn', a.cashIn, { placeholder: '0', hint: '고객에게 현금으로 준 금액(지출)' }) +
+              wiredMoneyField('위약금지원', 'penaltySupport', a.penaltySupport, { placeholder: '0', hint: '타사 위약금 지원액' }) +
+            '</div>' +
+          '</div>' +
+          '<aside class="settle-aside">' +
+            '<div class="calc-box">' +
+              '<p class="section-label">유선 총마진 · 자동계산</p>' +
+              '<div class="calc-row"><span>리베 합계</span><b id="wired-rebate">0원</b></div>' +
+              '<div class="calc-row"><span>세금 (13.3%)</span><b id="wired-tax">0원</b></div>' +
+              '<div class="calc-row"><span>사은품돌려받기</span><b id="wired-giftback">0원</b></div>' +
+              '<div class="calc-row"><span>현금입금</span><b id="wired-cashin">0원</b></div>' +
+              '<div class="calc-row"><span>위약금지원</span><b id="wired-penalty">0원</b></div>' +
+              '<hr>' +
+              '<div class="calc-row big"><span>총마진</span><b id="wired-margin">0원</b></div>' +
+              '<p class="hint" id="wired-calc-text">리베합계 − 세금 + 사은품돌려받기 − 현금입금 − 위약금지원</p>' +
+              '<button type="button" class="btn ghost small" data-action="wired-recalc">자동 계산</button>' +
+            '</div>' +
+          '</aside>' +
+        '</div>' +
+      '</div>' +
+      '<div class="modal-foot">' +
+        '<span class="muted-text left">금액은 숫자만 입력해도 됩니다. 세금은 리베 합계 전체에 13.3%로 계산합니다.</span>' +
+        '<button type="button" class="btn ghost" data-close>취소</button>' +
+        '<button type="submit" class="btn primary">저장</button>' +
+      '</div>' +
+    '</form>';
+
+  openModal(body, { wide: true, focus: false });
+  const form = document.querySelector('#modal form[data-form="wired-save"]');
+  if (form) wiredRefresh(form);
+}
+
+/* 폼의 금액·날짜가 바뀔 때 총마진 미리보기를 다시 계산합니다. */
+function wiredRefresh(form) {
+  if (!form) return;
+  wiredSyncContractEnd(form);
+  const val = function (name) {
+    const el = form.querySelector('[name="' + name + '"]');
+    return el ? amountNum(el.value) : 0;
+  };
+  const rebates = [];
+  for (let i = 1; i <= WIRED_REBATE_SLOTS; i += 1) rebates.push(val('wiredRebate' + i));
+  const calc = calcWiredSettlement({
+    wiredRebates: rebates,
+    giftAmount: val('giftAmount'),
+    giftBack: val('giftBack'),
+    cashIn: val('cashIn'),
+    penaltySupport: val('penaltySupport')
+  });
+  const set = function (id, text, neg) {
+    const el = form.querySelector('#' + id);
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('neg', !!neg);
+  };
+  const money = function (v) { return Number(v).toLocaleString('ko-KR') + '원'; };
+  set('wired-rebate', money(calc.rebateSum));
+  set('wired-tax', money(calc.tax));
+  set('wired-giftback', money(calc.giftBack));
+  set('wired-cashin', money(calc.cashIn));
+  set('wired-penalty', money(calc.penaltySupport));
+  set('wired-margin', money(calc.margin), calc.margin < 0);
+  const text = form.querySelector('#wired-calc-text');
+  if (text) {
+    text.textContent = '리베합계 ' + money(calc.rebateSum) + ' − 세금 ' + money(calc.tax) +
+      ' + 사은품돌려받기 ' + money(calc.giftBack) + ' − 현금입금 ' + money(calc.cashIn) +
+      ' − 위약금지원 ' + money(calc.penaltySupport) + ' = ' + money(calc.margin);
+  }
+}
+
+function wiredSyncContractEnd(form) {
+  const openEl = form.querySelector('input[name="date"]');
+  const endEl = form.querySelector('input[name="contractEnd"]');
+  if (!openEl || !endEl) return;
+  const auto = addYearsISO(String(openEl.value || '').slice(0, 10), 3);
+  if (!auto) return;
+  const cur = String(endEl.value || '').slice(0, 10);
+  const prevAuto = String(endEl.dataset.autoValue || '');
+  if (cur && cur !== prevAuto) return; // 직접 고친 값은 그대로 둡니다.
+  endEl.value = auto;
+  endEl.dataset.autoValue = auto;
+}
+
+LIVES['wired'] = function (el) {
+  const form = el.closest('form[data-form="wired-save"]');
+  if (form) wiredRefresh(form);
+};
+
+/* 동시판매고객을 고르면 이름·전화·생년월일을 채웁니다. */
+CHANGES['wired-simul'] = function (el) {
+  const form = el.closest('form');
+  if (!form) return;
+  const act = DB.activations.find(function (x) { return x.id === el.value; });
+  const c = act ? customerById(act.customerId) : null;
+  if (!c) return;
+  const nameEl = form.querySelector('[name="wiredCustomerName"]');
+  const phoneEl = form.querySelector('[name="number"]');
+  const birthEl = form.querySelector('[name="birth"]');
+  const custEl = form.querySelector('[name="customerId"]');
+  if (nameEl && !String(nameEl.value || '').trim()) nameEl.value = c.name || '';
+  if (phoneEl) phoneEl.value = c.phone || '';
+  if (birthEl) birthEl.value = String(c.birth || '').slice(0, 10);
+  if (custEl) custEl.value = c.id || '';
+};
+
+/* ----------------------------- 저장 · 고객 연결 ----------------------------- */
+function wiredPayloadOf(fd, customerId) {
+  const g = function (k) { return String(fd.get(k) == null ? '' : fd.get(k)).trim(); };
+  const n = function (k) { return amountNum(fd.get(k)); };
+  const day = function (k) { return String(fd.get(k) || '').slice(0, 10); };
+  const openDate = day('date');
+  const receivedDate = day('receivedDate');
+  const installDate = day('installDate');
+  const rebates = [];
+  for (let i = 1; i <= WIRED_REBATE_SLOTS; i += 1) rebates.push(n('wiredRebate' + i));
+  const simulId = g('simulActivationId');
+  const simulAct = simulId ? DB.activations.find(function (x) { return x.id === simulId; }) : null;
+  const payload = {
+    type: '유선',
+    customerId: String(customerId || g('customerId') || ''),
+    wiredCustomerName: g('wiredCustomerName'),
+    number: formatPhone(g('number')),
+    birth: day('birth'),
+    simulActivationId: simulAct ? simulAct.id : '',
+    simulCustomerName: simulAct && simulAct.customerId ? customerName(simulAct.customerId) : '',
+    score: scoreAmount(g('score')),
+    baseScore: scoreAmount(g('score')),
+    bonusScore: 0,
+    receivedDate: receivedDate,
+    installDate: installDate,
+    date: openDate,
+    accessNo: g('accessNo'),
+    internet: g('internet'),
+    wifi: g('wifi'),
+    family: g('family'),
+    tv: g('tv'),
+    stb: g('stb'),
+    tvAdd1: g('tvAdd1'), tvAdd2: g('tvAdd2'), tvAdd3: g('tvAdd3'),
+    stbAdd1: g('stbAdd1'), stbAdd2: g('stbAdd2'), stbAdd3: g('stbAdd3'),
+    contractMonths: WIRED_CONTRACT_MONTHS,
+    contractEnd: day('contractEnd') || (openDate ? addYearsISO(openDate, 3) : ''),
+    changeDate: day('changeDate'),
+    changeProduct: g('changeProduct'),
+    memo: g('memo'),
+    wiredRebates: rebates,
+    rebates: rebates,
+    giftName: g('giftName'),
+    giftAmount: n('giftAmount'),
+    giftBack: n('giftBack'),
+    cashIn: n('cashIn'),
+    penaltySupport: n('penaltySupport'),
+    seller: g('seller'),
+    status: openDate ? '개통완료' : '미개통',
+    /* 무선 전용 칸은 비워 둡니다 — 유선에는 단말기·요금제·정책·무선Point가 없습니다. */
+    device: '',
+    plan: '', segment: '', joinType: '', supportType: '', model: '', petname: '',
+    deviceKind: '단말', school: false, planKeep: '유지', planBasis: '', planChangeDate: '', planChangePlan: '',
+    listPrice: 0, commonSupport: 0, extraSupport: 0, customerPay: 0, storeExtraInstallment: 0,
+    usimFee: 0, payKind: '없음', payAmount: 0, extraDaenap: 0,
+    usedPhoneModel: '', usedPhoneBuy: 0, usedPhoneSell: 0,
+    policyCodes: [], policySnapshot: [],
+    addons: [], insurance: '', cardDone: false, cardDoneDate: '', bizType: '휴대폰'
+  };
+  payload.device = wiredProductSummary(payload);
+  const calc = calcWiredSettlement(payload);
+  payload.rebateSum = calc.rebateSum;
+  payload.tax = calc.tax;
+  payload.marginBeforeTax = calc.marginBeforeTax;
+  payload.margin = calc.margin;
+  payload.taxRate = calc.taxRate;
+  payload.settledAt = new Date().toISOString();
+  return payload;
+}
+
+/* 이름·전화로 기존 고객을 찾고, 없으면 새 고객을 만듭니다. */
+function ensureWiredCustomer(fd, editId) {
+  const name = String(fd.get('wiredCustomerName') || '').trim();
+  const phone = String(fd.get('number') || '').trim();
+  const birth = String(fd.get('birth') || '').slice(0, 10);
+  const simulId = String(fd.get('simulActivationId') || '');
+  if (simulId) {
+    const act = DB.activations.find(function (x) { return x.id === simulId; });
+    if (act && act.customerId && customerById(act.customerId)) return act.customerId;
+  }
+  let hit = null;
+  if (digits(phone).length >= 9) {
+    hit = DB.customers.find(function (c) { return c && digits(c.phone) === digits(phone); }) || null;
+  }
+  if (!hit && name) {
+    hit = DB.customers.find(function (c) {
+      return c && String(c.name || '').trim() === name && (!digits(phone) || digits(c.phone) === digits(phone));
+    }) || null;
+  }
+  if (hit) return hit.id;
+  if (editId) {
+    const rec = DB.activations.find(function (x) { return x.id === editId; });
+    if (rec && rec.customerId && customerById(rec.customerId)) return rec.customerId;
+  }
+  if (!name) return '';
+  const now = new Date().toISOString();
+  const created = {
+    id: uid('c'), name: name, phone: formatPhone(phone), birth: birth,
+    joinDate: todayISO(), status: '정상', tags: ['유선'],
+    memo: '유선 개통에서 함께 등록', createdAt: now, updatedAt: now
+  };
+  DB.customers.push(created);
+  return created.id;
+}
+
+function saveWiredRecord(payload, id) {
+  if (!payload) return null;
+  if (id) {
+    const rec = DB.activations.find(function (x) { return x.id === id; });
+    if (!rec) return null;
+    Object.assign(rec, payload);
+    rec.updatedAt = new Date().toISOString();
+    return rec;
+  }
+  payload.id = uid('a');
+  payload.createdAt = new Date().toISOString();
+  payload.contacts = [];
+  DB.activations.push(payload);
+  return payload;
+}
+
+FORMS['wired-save'] = function (form) {
+  const fd = new FormData(form);
+  const id = form.dataset.id || '';
+  const name = String(fd.get('wiredCustomerName') || '').trim();
+  if (!name) { toast('유선고객명을 입력해 주세요.', 'error'); return; }
+  const customerId = ensureWiredCustomer(fd, id);
+  const payload = wiredPayloadOf(fd, customerId);
+  if (!saveWiredRecord(payload, id)) { toast('유선 개통을 찾지 못했습니다.', 'error'); return; }
+  persist(true); closeModal(); renderRoute();
+  toast(id ? '유선 개통을 수정했습니다.' : '유선 개통을 등록했습니다.', 'ok');
+};
+
+/* ------------------------------ 화면 동작 ------------------------------ */
+ACTIONS['wired-refresh'] = function () {
+  renderRoute();
+  toast('새로 불러왔습니다.', 'ok');
+};
+function wiredGo(params) {
+  const p = { tab: WIRED_TAB, month: App.opsMonth || monthKey(todayISO()), period: App.wiredPeriod || 'month', sort: App.wiredSort || 'open' };
+  Object.keys(params || {}).forEach(function (k) { p[k] = params[k]; });
+  navigate('ops', p);
+}
+ACTIONS['wired-month'] = function (el) {
+  App.opsMonth = shiftMonth(App.opsMonth || monthKey(todayISO()), Number(el.dataset.delta) || 0);
+  wiredGo({ month: App.opsMonth });
+};
+ACTIONS['wired-this-month'] = function () {
+  App.opsMonth = monthKey(todayISO());
+  wiredGo({ month: App.opsMonth });
+};
+CHANGES['wired-month-pick'] = function (el) {
+  if (!el.value) return;
+  App.opsMonth = el.value;
+  wiredGo({ month: el.value });
+};
+ACTIONS['wired-period'] = function (el) {
+  App.wiredPeriod = el.dataset.period === 'all' ? 'all' : 'month';
+  wiredGo({ period: App.wiredPeriod });
+};
+CHANGES['wired-sort'] = function (el) {
+  App.wiredSort = el.value;
+  wiredGo({ sort: el.value });
+};
+ACTIONS['wired-expand'] = function (el) {
+  const tr = el.closest('tr');
+  const next = tr ? tr.nextElementSibling : null;
+  if (!next || !next.classList.contains('wired-detail-row')) return;
+  next.hidden = !next.hidden;
+  el.classList.toggle('open', !next.hidden);
+  el.setAttribute('aria-label', next.hidden ? '상세 펼침' : '상세 접기');
+};
+ACTIONS['wired-gift-copy'] = function (el) {
+  const form = el.closest('form');
+  if (!form) return;
+  const src = form.querySelector('[name="giftAmount"]');
+  const dst = form.querySelector('[name="giftBack"]');
+  if (!dst) return;
+  dst.value = src ? String(amountNum(src.value) || '') : '';
+  wiredRefresh(form);
+};
+ACTIONS['wired-gift-clear'] = function (el) {
+  const form = el.closest('form');
+  if (!form) return;
+  const dst = form.querySelector('[name="giftBack"]');
+  if (dst) dst.value = '';
+  wiredRefresh(form);
+};
+ACTIONS['wired-recalc'] = function (el) {
+  const form = el.closest('form');
+  if (form) wiredRefresh(form);
+};
+
+/* 고객 보기 — 고객 정보 + 유선 개통 요약 */
+function openWiredViewModal(id) {
+  const a = DB.activations.find(function (x) { return x.id === id; });
+  if (!a) return;
+  const c = customerById(a.customerId);
+  const s = calcWiredSettlement(a);
+  const renew = wiredRenewalInfo(a);
+  const contacts = Array.isArray(a.contacts) ? a.contacts : [];
+  const item = function (label, value) {
+    return '<div class="wd-item"><span>' + esc(label) + '</span><strong>' + (value || '<span class="muted-text">—</span>') + '</strong></div>';
+  };
+  const body = '' +
+    '<div class="modal-head"><div style="flex:1"><h3>' + esc(wiredCustomerNameOf(a) || '고객') + ' · 유선 개통</h3>' +
+      '<p>' + esc([a.internet, a.tv, a.stb].filter(Boolean).join(' · ') || '상품 미입력') + '</p></div>' +
+      '<button type="button" class="modal-close" data-close aria-label="닫기">✕</button></div>' +
+    '<div class="modal-body">' +
+      (c ? '<p class="section-label">고객 정보</p><div class="wired-detail-box">' +
+        item('이름', esc(c.name)) + item('전화번호', esc(formatPhone(c.phone))) +
+        item('생년월일', esc(fmtDate(c.birth)) + (ageOf(c.birth) ? ' (' + esc(ageOf(c.birth)) + ')' : '')) +
+        item('현 통신사', esc(c.currentCarrier || c.carrier || '')) + item('가족·관계', esc(c.family || '')) +
+        item('최근 상담', esc((c.memo || '').slice(0, 60))) + '</div>' : '<p class="muted-text">연결된 고객이 없습니다. (이름·번호만 있는 유선 건)</p>') +
+      '<p class="section-label">유선 개통</p>' +
+      '<div class="wired-detail-box">' +
+        item('접수일', esc(fmtDate(a.receivedDate))) + item('가설일', esc(fmtDate(a.installDate))) + item('개통일', esc(fmtDate(a.date))) +
+        item('접속번호', esc(a.accessNo || '')) + item('인터넷', esc(a.internet || '')) + item('WIFI', esc(a.wifi || '')) +
+        item('TV', esc(a.tv || '')) + item('STB', esc(a.stb || '')) + item('패밀리여부', esc(a.family || '')) +
+        item('약정만료', esc(fmtDate(renew.end)) + (renew.label ? ' · ' + esc(renew.label) : '')) +
+        item('점수', wiredScoreOf(a) + '점') + item('최종 마진', Number(s.margin).toLocaleString('ko-KR') + '원') +
+        item('판매자', esc(a.seller || '')) + item('비고', esc(a.memo || '')) +
+      '</div>' +
+      '<p class="section-label">컨택 이력 (' + contacts.length + '건)</p>' +
+      (contacts.length
+        ? '<ul class="detail-list">' + contacts.map(function (x) {
+            return '<li><span class="dl-date">' + esc(fmtDate(x.date)) + '</span><span class="dl-main"><span>' + esc(x.text) + '</span></span></li>';
+          }).join('') + '</ul>'
+        : '<p class="muted-text">아직 남긴 이력이 없습니다.</p>') +
+    '</div>' +
+    '<div class="modal-foot">' +
+      '<button type="button" class="btn ghost" data-close>닫기</button>' +
+      '<button type="button" class="btn" data-action="wired-contact" data-id="' + a.id + '">이력 쓰기</button>' +
+      (c ? '<button type="button" class="btn ghost" data-action="go" data-route="customers" data-params=\'' + JSON.stringify({ q: c.name }) + '\'>고객관리에서 보기</button>' : '') +
+      '<button type="button" class="btn primary" data-action="ops-edit" data-kind="activation" data-id="' + a.id + '">수정</button>' +
+    '</div>';
+  openModal(body, { wide: true });
+}
+
+/* 컨택 이력 쓰기 */
+function openWiredContactModal(id) {
+  const a = DB.activations.find(function (x) { return x.id === id; });
+  if (!a) return;
+  const contacts = Array.isArray(a.contacts) ? a.contacts : [];
+  const body = '' +
+    '<div class="modal-head"><div style="flex:1"><h3>컨택 이력 · ' + esc(wiredCustomerNameOf(a) || '유선 고객') + '</h3>' +
+      '<p>약정만료 ' + esc(fmtDate(wiredContractEnd(a))) + ' · ' + esc(wiredRenewalInfo(a).label || '') + '</p></div>' +
+      '<button type="button" class="modal-close" data-close aria-label="닫기">✕</button></div>' +
+    '<form data-form="wired-contact-save" data-id="' + a.id + '">' +
+      '<div class="modal-body">' +
+        (contacts.length
+          ? '<ul class="detail-list">' + contacts.map(function (x) {
+              return '<li><span class="dl-date">' + esc(fmtDate(x.date)) + '</span><span class="dl-main"><span>' + esc(x.text) + '</span></span></li>';
+            }).join('') + '</ul>'
+          : '<p class="muted-text">아직 남긴 이력이 없습니다.</p>') +
+        '<label class="field" style="margin-top:14px"><span>오늘 남길 이력 <em>*</em></span>' +
+          '<textarea name="text" rows="3" required placeholder="예) 갱신 안내 문자 발송 · 12/20 재통화 약속"></textarea></label>' +
+      '</div>' +
+      '<div class="modal-foot">' +
+        '<button type="button" class="btn ghost" data-close>취소</button>' +
+        '<button type="submit" class="btn primary">이력 저장</button>' +
+      '</div>' +
+    '</form>';
+  openModal(body);
+}
+
+FORMS['wired-contact-save'] = function (form) {
+  const fd = new FormData(form);
+  const id = form.dataset.id || '';
+  const rec = DB.activations.find(function (x) { return x.id === id; });
+  if (!rec) return;
+  const text = String(fd.get('text') || '').trim();
+  if (!text) { toast('이력 내용을 적어 주세요.', 'error'); return; }
+  if (!Array.isArray(rec.contacts)) rec.contacts = [];
+  rec.contacts.unshift({ id: uid('wc'), date: todayISO(), text: text });
+  rec.updatedAt = new Date().toISOString();
+  persist(true); closeModal(); renderRoute();
+  toast('컨택 이력을 남겼습니다.', 'ok');
+};
