@@ -7,8 +7,8 @@
    · 새 버전이 배포되면 CACHE_VERSION 을 올리세요. install 에서 skipWaiting,
      activate 에서 옛 캐시 삭제 + clients.claim 으로 옛 화면이 계속 뜨는 일을 막습니다.
    ============================================================================ */
-/* v16 — 유선 개통(인터넷·TV)을 무선과 분리한 화면·정산·약갱관리 버전 */
-const CACHE_VERSION = 'customer-crm-v16';
+/* v17 — 12월 MRA-01 단가표를 모델별 단일 행으로 나누고, 모델별 출고가(할부원금 기준)를 채운 버전 */
+const CACHE_VERSION = 'customer-crm-v17';
 const CACHE_NAME = CACHE_VERSION;
 
 const APP_SHELL = [

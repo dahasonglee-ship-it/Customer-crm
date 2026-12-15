@@ -443,7 +443,7 @@ function todayPlus(n) { return addDays(todayISO(), n); }
 check('모델 마스터: 실제 출고가를 읽고, 확인 안 된 모델은 0(미확인)', function () {
   DB = seedData();
   eq(deviceListPrice('갤럭시 S25 (SM-S931N)'), 1155000);
-  eq(deviceListPrice('아이폰 17 프로 (AIP17P)'), 1782000);
+  eq(deviceListPrice('아이폰 17 프로 (AIP17P)'), 1790000);
   eq(deviceListPrice('아이폰 16e (AIP16E)'), 990000);
   eq(deviceListPrice('아이폰 17 (AIP17)'), 1450000);
   eq(deviceListPrice('SM-A166N'), 0, 'SM-A166N 출고가 미확인');
@@ -1000,20 +1000,24 @@ check('악세사리를 보다가 개통고객 메뉴로 들어오면 무선 개�
    11. 2026-12 MRA-01 단가표 (12월 정책표 사진 · −30,000원 적용)
    ========================================================================== */
 var DEC_MONTH = '2026-12';
+/* 12월 MRA-01 단가표 — 그룹 표기를 모델별 단일 행으로 나눈 목록 (사진 순서) */
 var DEC_MODELS = [
-  'AIPD', 'AIP18P,PM', 'SM-F976NK', 'SM-F971NK', 'SM-F776NK', 'SM-S942(7,8)NK(NEW)',
-  'AIP17(P,PM)(NEW)', 'AIPA', 'SM-F966NK', 'SM-F766NK', 'SM-S937NK', 'SM-S931(6,8)NK',
+  'AIPD', 'AIP18P', 'AIP18PM', 'SM-F976NK', 'SM-F971NK', 'SM-F776NK',
+  'SM-S942NK', 'SM-S947NK', 'SM-S948NK', 'AIP17', 'AIP17P', 'AIP17PM', 'AIPA',
+  'SM-F966NK', 'SM-F766NK', 'SM-S937NK', 'SM-S931NK', 'SM-S936NK', 'SM-S938NK',
   'SM-S741NK', 'AIP17E', 'SM-S731NK', 'SM-A376NK', 'SM-A366NK', 'SM-A276K', 'SM-M366K',
   'MI-RMN14K', 'XT2601-2K', 'XT2621-4K', 'XT2529-2K', 'SM-A185NK-KP', 'SM-A185NK',
   'SM-A175NK-KP', 'SM-A175NK', 'AT-M130K', 'MI-RM14CK', 'Z2339K'
 ];
-var DEC_RED = ['SM-F966NK', 'SM-F766NK', 'SM-S937NK', 'SM-S931(6,8)NK', 'AIP17E', 'SM-S731NK',
-  'SM-A376NK', 'SM-A366NK', 'SM-A276K', 'SM-M366K', 'XT2529-2K'];
+/* 예전(v16) 그룹 표기 — 12월 표에 남아 있으면 안 됩니다 */
+var DEC_GROUP_CODES = ['SM-S942(7,8)NK(NEW)', 'AIP17(P,PM)(NEW)', 'AIP18P,PM', 'SM-S931(6,8)NK'];
+var DEC_RED = ['SM-F966NK', 'SM-F766NK', 'SM-S937NK', 'SM-S931NK', 'SM-S936NK', 'SM-S938NK',
+  'AIP17E', 'SM-S731NK', 'SM-A376NK', 'SM-A366NK', 'SM-A276K', 'SM-M366K', 'XT2529-2K'];
 
-check('12월 MRA-01 단가표에 사진의 30개 모델이 모두 들어간다', function () {
+check('12월 MRA-01 단가표에 모델별 단일 행 37개가 들어간다', function () {
   DB = seedData();
   var rows = DB.unitPrices.filter(function (r) { return r.month === DEC_MONTH && r.code === 'MRA-01'; });
-  eq(rows.length, DEC_MODELS.length * SEGMENT_KEYS.length, '30개 모델 × 7구간');
+  eq(rows.length, DEC_MODELS.length * SEGMENT_KEYS.length, '37개 모델 × 7구간');
   var have = {};
   rows.forEach(function (r) { have[String(r.model).toUpperCase()] = true; });
   DEC_MODELS.forEach(function (m) { ok(have[m.toUpperCase()], '모델 누락: ' + m); });
@@ -1021,6 +1025,51 @@ check('12월 MRA-01 단가표에 사진의 30개 모델이 모두 들어간다',
     eq(unitRowsOf(DEC_MONTH, 'MRA-01', seg).length, DEC_MODELS.length, seg + ' 구간 행 수');
   });
   ok(DB.modelMaster.some(function (m) { return m.model === 'SM-A276K'; }), '모델 마스터에도 올린다');
+});
+
+check('한 줄에 한 모델만 — 괄호·쉼표로 묶인 그룹 행이 남아 있지 않다', function () {
+  DB = seedData();
+  var dec = DB.unitPrices.filter(function (r) { return r.month === DEC_MONTH && r.code === 'MRA-01'; });
+  dec.forEach(function (r) {
+    ok(!/[(),]/.test(String(r.model)), '그룹 표기가 남았습니다: ' + r.model);
+  });
+  DEC_GROUP_CODES.forEach(function (g) {
+    ok(!dec.some(function (r) { return String(r.model).toUpperCase() === g.toUpperCase(); }), '옛 그룹 행: ' + g);
+  });
+  ok(!DB.modelMaster.some(function (m) { return /[(),]/.test(String(m.model || '')); }), '모델 마스터에도 그룹 항목 없음');
+  App.polMonth = DEC_MONTH; App.polCode = 'MRA-01'; App.polSegment = '110K';
+  var html = VIEWS.policies.render({ month: DEC_MONTH, code: 'MRA-01', segment: '110K' });
+  ok(html.indexOf('SM-S942NK') !== -1 && html.indexOf('SM-S947NK') !== -1 && html.indexOf('SM-S948NK') !== -1,
+    '단가표 화면에 S26·S26 플러스·S26 울트라가 각각 보입니다');
+  ok(html.indexOf('SM-S942(7,8)NK') === -1, '옛 묶음 표기가 화면에 없어야 합니다');
+});
+
+check('그룹 행을 나눌 때 정책 금액은 그룹 값을 그대로 복제한다', function () {
+  DB = seedData();
+  var groups = [
+    ['SM-S942NK', 'SM-S947NK', 'SM-S948NK'],
+    ['AIP17', 'AIP17P', 'AIP17PM'],
+    ['AIP18P', 'AIP18PM'],
+    ['SM-S931NK', 'SM-S936NK', 'SM-S938NK']
+  ];
+  groups.forEach(function (list) {
+    SEGMENT_KEYS.forEach(function (seg) {
+      var first = unitRowFor(DEC_MONTH, 'MRA-01', seg, list[0]);
+      ok(first, list[0] + ' ' + seg);
+      list.slice(1).forEach(function (m) {
+        var row = unitRowFor(DEC_MONTH, 'MRA-01', seg, m);
+        ok(row, m + ' ' + seg + ' 행');
+        eq([row.p010, row.mnp, row.change].join(','), [first.p010, first.mnp, first.change].join(','),
+          m + ' ' + seg + ' 금액이 그룹 값과 같아야 합니다');
+      });
+    });
+  });
+  // 사진 값 확인: S26 계열 110K 이상 010 100(천원) − 30,000 = 70,000
+  ['SM-S942NK', 'SM-S947NK', 'SM-S948NK'].forEach(function (m) {
+    var r = unitRowFor(DEC_MONTH, 'MRA-01', '110K', m);
+    eq(r.p010, 70000, m + ' 110K 010');
+    eq(r.mnp, 70000, m + ' 110K MNP');
+  });
 });
 
 check('12월 MRA-01 은 사진 단가에서 30,000원을 뺀 값이다 (검증값 2건 포함)', function () {
@@ -1080,6 +1129,149 @@ check('적색 표기 모델은 비고에 1월 미운영 메모가 남는다', fu
   var html = VIEWS.policies.render({ month: DEC_MONTH, code: 'MRA-01', segment: '61K' });
   ok(html.indexOf('1월 정책 및 공시지원금 미운영 예정') !== -1, '표에 비고가 보인다');
   ok(html.indexOf('>비고<') !== -1, '비고 열');
+});
+
+/* ==========================================================================
+   11-b. 단말기별 출고가(할부원금 기준) — 2026-12 단가표 모델 전수 확인
+   ========================================================================== */
+var DEC_PRICES = {
+  AIPD: 3290000, AIP18P: 1990000, AIP18PM: 2190000,
+  'SM-F976NK': 2577300, 'SM-F971NK': 2278100, 'SM-F776NK': 1683000,
+  'SM-S942NK': 1254000, 'SM-S947NK': 1452000, 'SM-S948NK': 1797400,
+  AIP17: 1450000, AIP17P: 1790000, AIP17PM: 1990000, AIPA: 1790000,
+  'SM-F966NK': 2379300, 'SM-F766NK': 1485000, 'SM-S937NK': 1496000,
+  'SM-S931NK': 1155000, 'SM-S936NK': 1353000, 'SM-S938NK': 1698400,
+  'SM-S741NK': 1045000, AIP17E: 1150000, 'SM-S731NK': 946000,
+  'SM-A376NK': 598400, 'SM-A366NK': 499400, 'SM-A276K': 545600, 'SM-M366K': 449900,
+  'XT2601-2K': 550000, 'XT2621-4K': 396000, 'XT2529-2K': 330000,
+  'SM-A185NK-KP': 451000, 'SM-A185NK': 425700, 'SM-A175NK-KP': 349800,
+  'SM-A175NK': 319000, 'AT-M130K': 320100, 'MI-RM14CK': 149600, Z2339K: 205700,
+  'MI-RMN14K': 0
+};
+check('2026-12 단가표 모델마다 출고가가 채워졌거나 미확인으로 남아 있다', function () {
+  DB = seedData();
+  DEC_MODELS.forEach(function (m) {
+    var master = modelMasterEntry(m);
+    ok(master, m + ' 가 모델 마스터에 있어야 합니다');
+    var want = DEC_PRICES[m];
+    eq(amountNum(master.listPrice), want, m + ' 출고가');
+    ok(String(master.priceSource || '').length > 0, m + ' 출고가 출처');
+    if (!want) ok(String(master.priceSource).indexOf('미확인') !== -1, m + ' 는 미확인 표시');
+    // 용량 기준을 출처에 함께 적었는지 (미확인 모델은 미상)
+    if (want) ok(/GB|TB/.test(String(master.priceSource)), m + ' 용량 표기');
+  });
+  // K 붙은 코드와 뻔 코드가 같은 출고가로 잡힌다
+  eq(deviceListPrice('갤럭시 S26 (SM-S942N)'), 1254000);
+  eq(deviceListPrice('갤럭시 S26 (SM-S942NK)'), 1254000);
+  eq(deviceListPrice('갤럭시 Z Flip8 (SM-F776N)'), 1683000);
+  // 예전에 0 이었던 모델도 채워졌다
+  ok(deviceListPrice('SM-S947NK') > 0 && deviceListPrice('AIPD') > 0, '새 단일 모델도 출고가');
+});
+
+check('개통 등록에서 모델을 고르면 출고가가 그 모델 값으로 자동 입력된다', function () {
+  DB = seedData();
+  var cases = [
+    ['SM-S947NK', 1452000],
+    ['SM-S948NK', 1797400],
+    ['SM-F976NK', 2577300],
+    ['AIP18PM', 2190000],
+    ['AIP17P', 1790000],
+    ['SM-A185NK-KP', 451000]
+  ];
+  cases.forEach(function (c) {
+    var fd = fakeFD({ customerId: 'c1', device: c[0], plan: '초이스110', joinType: '010', date: '2026-12-10' });
+    var payload = activationPayloadOf(fd, '무선');
+    eq(payload.listPrice, c[1], c[0] + ' 자동 입력');
+  });
+  // 목록에서 골랐을 때도 같은 값 (펫네임 (모델명) 라벨)
+  var label = '갤럭시 S26 울트라 (SM-S948NK)';
+  var fd2 = fakeFD({ customerId: 'c1', device: label, plan: '초이스110', joinType: '010', date: '2026-12-10' });
+  eq(activationPayloadOf(fd2, '무선').listPrice, 1797400, '라벨로 골라도 자동 입력');
+  eq(activationPayloadOf(fd2, '무선').model, 'SM-S948NK');
+});
+
+check('출고가로 할부원금이 계산된다 (출고가 − 공통 − 추가 − 고객결제 − 매장추가)', function () {
+  DB = seedData();
+  var price = deviceListPrice('SM-S947NK');
+  var s = calcSettlement({
+    listPrice: price, commonSupport: 300000, extraSupport: 100000, customerPay: 50000,
+    storeExtraInstallment: 20000, rebates: [70000], payKind: '송금'
+  });
+  eq(s.listPrice, 1452000, '출고가');
+  eq(s.principal, 1452000 - 300000 - 100000 - 50000 - 20000, '할부원금');
+});
+
+check('출고가 미확인 모델은 추정하지 않고 0 + 안내로 남긴다', function () {
+  DB = seedData();
+  var master = modelMasterEntry('MI-RMN14K');
+  ok(master, '레드미 노트 14S 도 목록에는 있다');
+  eq(amountNum(master.listPrice), 0, '추정 금액을 넣지 않음');
+  ok(String(master.priceSource).indexOf('미확인') !== -1, '미확인 안내');
+  eq(deviceListPrice('MI-RMN14K'), 0);
+  ok(!deviceCatalog().filter(function (d) { return d.model === 'MI-RMN14K'; })[0].priceKnown, '출고가 미확인 표시');
+});
+
+check('단말기 선택 목록에 같은 기기가 K 표기 차이로 두 번 나오지 않는다', function () {
+  DB = seedData();
+  var list = deviceCatalog();
+  var seen = {};
+  list.forEach(function (d) {
+    var key = modelCodeKey(d.model || d.petname);
+    ok(!seen[key], '중복: ' + d.label);
+    seen[key] = true;
+  });
+  var s26 = list.filter(function (d) { return String(d.petname).indexOf('갤럭시 S26') === 0; });
+  eq(s26.length, 4, 'S26 · S26 플러스 · S26 울트라 · S26 FE');
+  var air = list.filter(function (d) { return /Air|에어/i.test(d.label); });
+  eq(air.length, 1, '아이폰 에어는 한 줄');
+  ok(air[0].listPrice > 0, '아이폰 에어 출고가도 잡힘');
+});
+
+check('v16 그룹 행·그룹 마스터를 불러오면 모델별 행으로 나눈다 (금액·수정값 유지)', function () {
+  var legacy = seedData();
+  // v16 처럼 12월 S26 계열을 한 그룹 행으로 되돌립니다.
+  legacy.unitPrices = legacy.unitPrices.filter(function (r) {
+    return !(r.month === DEC_MONTH && r.code === 'MRA-01' &&
+      ['SM-S942NK', 'SM-S947NK', 'SM-S948NK'].indexOf(String(r.model)) !== -1);
+  });
+  var segMap = DEC_2026_MRA01_SEG_MAP;
+  SEGMENT_KEYS.forEach(function (seg, i) {
+    var g = [50, 50, 50];
+    g = [dec2026Unit(100), dec2026Unit(100), dec2026Unit(100)];
+    if (i === 2 || i === 3) g = [dec2026Unit(70), dec2026Unit(70), dec2026Unit(70)];
+    if (i > 3) g = [dec2026Unit(50), dec2026Unit(50), dec2026Unit(50)];
+    legacy.unitPrices.push({
+      id: 'legacy-' + seg, month: DEC_MONTH, code: 'MRA-01', segment: seg,
+      model: 'SM-S942(7,8)NK(NEW)', petname: '갤럭시 S26(Plus,Ultra)(NEW)',
+      p010: g[0], mnp: g[1], change: g[2], memo: '', disabled: false,
+      source: 'telnara-2026-12', demo: true, createdAt: new Date().toISOString()
+    });
+  });
+  // 사용자가 고친 그룹 행도 값이 유지되는지 (110K 010 을 999,000 으로 수정)
+  legacy.unitPrices.filter(function (r) { return r.model === 'SM-S942(7,8)NK(NEW)' && r.segment === '110K'; })[0].p010 = 999000;
+  // 모델 마스터에도 옛 그룹 항목이 남아 있는 경우
+  legacy.modelMaster = legacy.modelMaster.filter(function (m) {
+    return ['SM-S947NK', 'SM-S948NK'].indexOf(String(m.model)) === -1;
+  });
+  legacy.modelMaster.push({ model: 'SM-S942(7,8)NK(NEW)', petname: '갤럭시 S26(Plus,Ultra)(NEW)', listPrice: 0, priceSource: '출고가 미확인 (2026-12 정책표)', source: 'telnara-2026-12' });
+  legacy.decSeedVersion = 1;
+  var m = migrate(legacy);
+  var dec = m.unitPrices.filter(function (r) { return r.month === DEC_MONTH && r.code === 'MRA-01'; });
+  eq(dec.length, DEC_MODELS.length * SEGMENT_KEYS.length, '나눈 뒤에도 행 수가 맞습니다');
+  dec.forEach(function (r) { ok(!/[(),]/.test(String(r.model)), '그룹 표기 남음: ' + r.model); });
+  var plus = decRow(m, '90K', 'SM-S947NK');
+  ok(plus, 'S26 플러스 행이 생겼습니다');
+  eq(plus.p010, 40000, '그룹 금액을 그대로 복제');
+  eq(decRow(m, '110K', 'SM-S947NK').p010, 999000, '사용자가 고친 금액도 복제');
+  eq(decRow(m, '110K', 'SM-S948NK').p010, 999000, '사용자가 고친 금액도 복제 (울트라)');
+  ok(!m.modelMaster.some(function (x) { return /[(),]/.test(String(x.model || '')); }), '마스터 그룹 항목 정리');
+  eq(amountNum(modelMasterEntry('SM-S947NK').listPrice), 1452000, '나눈 모델도 출고가가 채워집니다');
+  eq(amountNum(modelMasterEntry('SM-S948NK').listPrice), 1797400);
+  // 한 번 더 불러도 결과가 같다 (여러 번 실행해도 안전)
+  var again = migrate(JSON.parse(JSON.stringify(m)));
+  eq(again.unitPrices.filter(function (r) { return r.month === DEC_MONTH && r.code === 'MRA-01'; }).length,
+    DEC_MODELS.length * SEGMENT_KEYS.length, '두 번째 불러도 행이 늘지 않음');
+  eq(again.modelMaster.length, m.modelMaster.length, '마스터 항목도 늘지 않음');
 });
 
 function decRow(db, seg, model) {
@@ -1168,44 +1360,56 @@ check('모델명 안에 괄호가 또 들어간 표기도 모델명·펫네임�
   eq(parseDeviceLabel('기가 인터넷 + TV').model, '', '유선 상품은 모델명 없음');
 });
 
-check('12월 단가표는 매장 기기 목록의 모델명(SM-S942N 등)도 그룹 표기 행에서 찾는다', function () {
+check('12월 단가표는 K 붙은 코드와 K 뻔 코드를 같은 모델로 찾는다', function () {
   DB = seedData();
   App.polMonth = DEC_MONTH;
   var want = [
-    ['SM-S942N', 'SM-S942(7,8)NK(NEW)', 40000],
-    ['SM-S931N', 'SM-S931(6,8)NK', 40000],
+    ['SM-S942N', 'SM-S942NK', 40000],
+    ['SM-S942NK', 'SM-S942NK', 40000],
+    ['SM-S931N', 'SM-S931NK', 40000],
     ['SM-F971N', 'SM-F971NK', 70000],
     ['SM-S731N', 'SM-S731NK', 20000],
-    ['AIP17P', 'AIP17(P,PM)(NEW)', 40000],
-    ['AIP18P', 'AIP18P,PM', 40000],
-    ['AIP-AIR', 'AIPA', 40000]
+    ['AIP17P', 'AIP17P', 40000],
+    ['AIP18P', 'AIP18P', 40000],
+    ['AIP18PM', 'AIP18PM', 40000],
+    ['SM-S947NK', 'SM-S947NK', 40000],
+    ['SM-S948N', 'SM-S948NK', 40000]
   ];
   want.forEach(function (w) {
     var row = unitRowFor(DEC_MONTH, 'MRA-01', '90K', w[0]);
     ok(row, w[0] + ' 행을 찾아야 합니다');
-    eq(row.model, w[1], w[0] + ' → 그룹 행');
+    eq(row.model, w[1], w[0] + ' → 단일 모델 행');
     eq(row.p010, w[2], w[0] + ' 90K 010');
   });
 });
 
-check('12월 그룹 행 이름으로 골라도 같은 단가가 나온다', function () {
+check('K 붙은 코드·K 뻔 코드·펫네임으로 골라도 같은 단가·같은 출고가', function () {
   DB = seedData();
   App.polMonth = DEC_MONTH;
-  ['갤럭시 S26 (SM-S942N)', '갤럭시 S26(Plus,Ultra)(NEW) (SM-S942(7,8)NK(NEW))'].forEach(function (label) {
-    var row = unitRowFor(DEC_MONTH, 'MRA-01', '90K', label);
-    ok(row, label + ' 행');
-    eq(row.p010, 40000, label + ' 90K 010');
+  var labels = [
+    ['갤럭시 S26 (SM-S942NK)', 'SM-S942N'],
+    ['갤럭시 S26 (SM-S942N)', 'SM-S942NK'],
+    ['갤럭시 Z Flip8 (SM-F776NK)', 'SM-F776N'],
+    ['갤럭시 Z Flip8 (SM-F776N)', 'SM-F776NK']
+  ];
+  labels.forEach(function (pair) {
+    var a = unitRowFor(DEC_MONTH, 'MRA-01', '90K', pair[0]);
+    var b = unitRowFor(DEC_MONTH, 'MRA-01', '90K', pair[1]);
+    ok(a && b, pair[0] + ' / ' + pair[1]);
+    eq(a.model, b.model, pair[0] + ' 같은 단가 행');
+    eq(deviceListPrice(pair[0]), deviceListPrice(pair[1]), pair[0] + ' 같은 출고가');
+    ok(deviceListPrice(pair[0]) > 0, pair[0] + ' 출고가가 있어야 합니다');
+    eq(modelCodeKey(pair[0].split('(')[1].replace(')', '')), modelCodeKey(pair[1]), 'K 표기 열쇠가 같습니다');
   });
 });
 
-check('그룹 행이 있어도 자기 단가가 있는 기기는 자기 행을 쓴다 (아이폰 17e)', function () {
+check('코드 자체가 K 로 끝나는 기기는 K 를 떼지 않는다 (점프5·시나모롤·모토로라)', function () {
   DB = seedData();
-  App.polMonth = DEC_MONTH;
-  var e = unitRowFor(DEC_MONTH, 'MRA-01', '90K', '아이폰 17e (AIP17E)');
-  eq(e.model, 'AIP17E', '자기 행');
-  eq(e.p010, 20000, '17e 90K 010');
-  var pro = unitRowFor(DEC_MONTH, 'MRA-01', '90K', '아이폰 17 프로 (AIP17P)');
-  eq(pro.model, 'AIP17(P,PM)(NEW)', '프로는 그룹 행');
+  ['SM-A276K', 'SM-M366K', 'AT-M130K', 'XT2621-4K', 'XT2601-2K', 'MI-RM14CK', 'Z2339K'].forEach(function (m) {
+    eq(modelCodeKey(m), m, m + ' 는 그대로');
+    ok(modelMasterEntry(m), m + ' 마스터에 있어야 합니다');
+  });
+  eq(modelCodeKey('SM-S942NK'), 'SM-S942N', 'SM-S942NK 만 K 를 뺀 열쇠');
 });
 
 check('12월에 단가가 없는 기기는 다른 기기 단가로 채우지 않는다', function () {
@@ -1671,8 +1875,8 @@ check('이름이 비슷한 다른 기기를 잘못 잡지 않는다', function (
   DB = seedData();
   App.polMonth = '2026-12';
   var s25 = unitRowFor('2026-12', 'MRA-01', '90K', '갤럭시 S25');
-  ok(s25, '갤럭시 S25 는 묶음 행(S25 Plus·Ultra)을 씁니다');
-  eq(s25.model, 'SM-S931(6,8)NK');
+  ok(s25, '갤럭시 S25 행');
+  eq(s25.model, 'SM-S931NK');
   var fe = unitRowFor('2026-12', 'MRA-01', '90K', '갤럭시 S25 FE');
   eq(fe.model, 'SM-S731NK', 'S25 FE 는 자기 행을 씁니다');
   var s26fe = unitRowFor('2026-12', 'MRA-01', '90K', '갤럭시 S26 FE');

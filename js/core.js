@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 16;
+const APP_VERSION = 17;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -642,30 +642,69 @@ function modelMasterEntry(modelOrLabel) {
   if (!raw) return null;
   const parsed = parseDeviceLabel(raw);
   const cands = [parsed.model, parsed.petname, raw]
-    .map(function (v) { return String(v || '').trim().toUpperCase(); })
+    .map(function (v) { return String(v || '').trim(); })
     .filter(Boolean);
+  const upper = cands.map(function (v) { return v.toUpperCase(); });
+  const codeKeys = cands.map(modelCodeKey).filter(Boolean);
+  const nameKeys = cands.map(modelKey).filter(Boolean);
   const list = modelMasterOf();
+  // ① 글자 그대로 같은 모델명·펫네임
   for (let i = 0; i < list.length; i += 1) {
     const m = list[i];
     if (!m) continue;
     const model = String(m.model || '').trim().toUpperCase();
     const petname = String(m.petname || '').trim().toUpperCase();
-    if ((model && cands.indexOf(model) !== -1) || (petname && cands.indexOf(petname) !== -1)) return m;
+    if ((model && upper.indexOf(model) !== -1) || (petname && upper.indexOf(petname) !== -1)) return m;
   }
-  return null;
+  // ② K 접미사만 다른 표기(SM-S942NK ↔ SM-S942N)·띄어쓰기만 다른 이름
+  for (let i = 0; i < list.length; i += 1) {
+    const m = list[i];
+    if (!m) continue;
+    const model = String(m.model || '').trim();
+    const petname = String(m.petname || '').trim();
+    if (model && codeKeys.indexOf(modelCodeKey(model)) !== -1) return m;
+    if (petname && nameKeys.indexOf(modelKey(petname)) !== -1) return m;
+  }
+  // ③ 코드는 다르지만 같은 기기로 보는 경우 (아이폰 에어 AIP-AIR ↔ AIPA)
+  let hit = null;
+  let best = 0;
+  let tied = false;
+  list.forEach(function (m) {
+    if (!m) return;
+    const score = modelMatchScore(parsed.model || raw, parsed.petname, { model: m.model, petname: m.petname });
+    if (score > best) { best = score; hit = m; tied = false; }
+    else if (score && score === best) tied = true;
+  });
+  return best >= 70 && !tied ? hit : null;
 }
 function deviceListPrice(modelOrLabel) {
   const m = modelMasterEntry(modelOrLabel);
   return m ? amountNum(m.listPrice) : 0;
 }
-/* 단가표에 등록된 단말기 + 모델 마스터의 단말기 목록 (모델명·펫네임·출고가) */
+/* 단가표에 등록된 단말기 + 모델 마스터의 단말기 목록 (모델명·펫네임·출고가)
+   · 한 기기가 K 붙은 코드(SM-S942NK)와 뻔 코드(SM-S942N)·다른 코드(AIPA ↔ AIP-AIR)로
+     두 번 나오지 않도록 같은 기기로 묶어 한 줄만 남깁니다. */
 function deviceCatalog() {
-  const map = {};
+  const list = [];
+  const byCode = {};
+  const byName = {};
+  const nameKeyOf = function (petname) { return petname ? modelKey(petname) : ''; };
   const put = function (model, petname) {
-    const key = (model || petname).toUpperCase();
-    if (!map[key]) map[key] = { model: model, petname: petname, label: deviceLabel(petname, model), months: {}, hasPrice: false };
-    else if (!map[key].petname && petname) { map[key].petname = petname; map[key].label = deviceLabel(petname, model); }
-    return map[key];
+    const codeKey = model ? modelCodeKey(model) : '';
+    const nameKey = nameKeyOf(petname);
+    let idx = codeKey ? byCode[codeKey] : undefined;
+    if (idx === undefined && nameKey && byName[nameKey] !== undefined) idx = byName[nameKey];
+    if (idx === undefined) {
+      idx = list.length;
+      list.push({ model: model, petname: petname, label: deviceLabel(petname, model), months: {}, hasPrice: false });
+    } else {
+      const d = list[idx];
+      if (!d.petname && petname) { d.petname = petname; d.label = deviceLabel(petname, d.model || model); }
+      if (!d.model && model) { d.model = model; d.label = deviceLabel(d.petname || petname, model); }
+    }
+    if (codeKey && byCode[codeKey] === undefined) byCode[codeKey] = idx;
+    if (nameKey && byName[nameKey] === undefined) byName[nameKey] = idx;
+    return list[idx];
   };
   (DB && Array.isArray(DB.unitPrices) ? DB.unitPrices : []).forEach(function (r) {
     if (!r) return;
@@ -683,8 +722,7 @@ function deviceCatalog() {
     if (!model && !petname) return;
     put(model, petname);
   });
-  return Object.keys(map).map(function (k) {
-    const d = map[k];
+  return list.map(function (d) {
     const mm = modelMasterEntry(d.model || d.petname);
     d.listPrice = mm ? amountNum(mm.listPrice) : 0;
     d.priceKnown = !!(mm && amountNum(mm.listPrice));
@@ -854,6 +892,15 @@ function modelParts(v) {
   if (last === -1) return { key: key, base: flat, suffix: '', group: group };
   return { key: key, base: flat.slice(0, last + 1), suffix: flat.slice(last + 1), group: group };
 }
+/*
+ * K(KT 단말) 표기만 다른 같은 모델을 같은 글자로 맞춥니다 — 'SM-S942NK' ↔ 'SM-S942N'.
+ * 저장·표시는 정책표에 적힌 그대로 두고, 찾을 때만 이 열쇠로 비교합니다.
+ *   · 'SM-A276K' · 'SM-M366K' · 'AT-M130K' · 'XT2621-4K' 처럼 K 가 모델 코드 자체인 경우는
+ *     K 앞이 N 이 아니므로 건드리지 않습니다.
+ */
+function modelCodeKey(v) {
+  return modelKey(v).replace(/NK$/, 'N');
+}
 /* 변형문자 비교 — N/K 는 통신사·자급제 표기 차이일 뿐이라 같은 것으로 봅니다. */
 function modelSuffixCompat(a, b, aGroup, bGroup) {
   const x = String(a || '').replace(/[NK]/g, '');
@@ -870,6 +917,8 @@ function modelMatchScore(deviceModel, devicePetname, row) {
   const rm = modelKey(row && row.model);
   const rp = modelKey(row && row.petname);
   if (dm && rm && dm === rm) return 100;
+  // K 접미사만 다른 표기 (SM-S942NK ↔ SM-S942N · SM-F776NK ↔ SM-F776N)
+  if (dm && rm && modelCodeKey(dm) === modelCodeKey(rm)) return 100;
   if (dp && rp && dp === rp) return 95;
   if (dp && rp) {
     const df = dp.replace(/\([^)]*\)/g, '');
@@ -901,8 +950,12 @@ function modelMatchScore(deviceModel, devicePetname, row) {
       }
     }
   }
-  // 코드가 이름 안에 들어 있는 경우 (SM-S931N ↔ SM-S931NK 표기 차이)
-  if (dm.length >= 5 && rm.length >= 5 && (rm.indexOf(dm) !== -1 || dm.indexOf(rm) !== -1)) return 65;
+  // 끝에 N/K 만 더 붙은 표기 (SM-S931N ↔ SM-S931NK) — 다른 숫자·글자가 더 붙으면 다른 모델입니다.
+  if (dm.length >= 5 && rm.length >= 5 && (rm.indexOf(dm) === 0 || dm.indexOf(rm) === 0)) {
+    const long = dm.length > rm.length ? dm : rm;
+    const short = long === dm ? rm : dm;
+    if (/^[NK]+$/.test(long.slice(short.length))) return 90;
+  }
   return 0;
 }
 function unitRowFor(month, code, segment, model) {
@@ -1048,6 +1101,8 @@ function migrate(raw) {
     installDemoPolicies(out);
     out.policySeeded = true;
   }
+  // 예전(v16)에 그룹 표기로 들어갔던 12월 단가 행을 모델별 행으로 나눕니다. (금액은 그대로 복제)
+  splitGroupUnitRows(out);
   ensureModelMaster(out);
   ensurePolicyUnitSeed(out, false);
   ensureDecemberMRA01Seed(out);
@@ -1326,18 +1381,47 @@ const DEMO_POLICIES = [
  * 확인하지 못한 모델은 listPrice 0 = 화면에서 ‘출고가 미확인’으로 표시됩니다.
  */
 const MODEL_MASTER = [
-  { model: 'SM-S942N', petname: '갤럭시 S26', listPrice: 1254000, priceSource: '삼성전자 뉴스룸 출시가·통신사 출고가 256GB (2026-10-01 삼성닷컴 기준가 1,403,600원)' },
-  { model: 'SM-F971N', petname: '갤럭시 Z Fold8', listPrice: 2278100, priceSource: '삼성 공식 판매가·유통 정상가 256GB (2026-11)' },
-  { model: 'SM-A166N', petname: '갤럭시 A16', listPrice: 0, priceSource: '출고가 미확인 (A16 LTE SM-A165N은 319,000원 — 모델 코드가 달라 확인 필요)' },
+  /* ---------- 2026-12 MRA-01 단가표에 오른 모델 (용량·출처·확인일을 priceSource 에 적습니다) ---------- */
+  { model: 'AIPD', petname: '아이폰 듀오', listPrice: 3290000, priceSource: 'Apple 공식 판매가 256GB (2026-10-23 국내 출시 · 2026-12-15 확인)' },
+  { model: 'AIP18P', petname: '아이폰 18 프로', listPrice: 1990000, priceSource: 'Apple 뉴스룸 256GB (2026-09-09 공개 · 2026-12-15 확인)' },
+  { model: 'AIP18PM', petname: '아이폰 18 프로 맥스', listPrice: 2190000, priceSource: 'Apple 뉴스룸 256GB (2026-09-09 공개 · 2026-12-15 확인)' },
+  { model: 'SM-F976NK', petname: '갤럭시 Z Fold8 Ultra', listPrice: 2577300, priceSource: '삼성전자 뉴스룸 256GB (2026-08-06 국내 출시)' },
+  { model: 'SM-F971N', petname: '갤럭시 Z Fold8', listPrice: 2278100, priceSource: '삼성전자 뉴스룸 256GB (2026-07-27 사전 판매)' },
+  { model: 'SM-F776NK', petname: '갤럭시 Z Flip8', listPrice: 1683000, priceSource: '삼성전자 뉴스룸 256GB (2026-07-27 사전 판매)' },
+  { model: 'SM-S942N', petname: '갤럭시 S26', listPrice: 1254000, priceSource: '삼성전자 뉴스룸 256GB (2026-02-26 공개)' },
+  { model: 'SM-S947NK', petname: '갤럭시 S26 플러스', listPrice: 1452000, priceSource: '삼성전자 뉴스룸 256GB (2026-02-26 공개)' },
+  { model: 'SM-S948NK', petname: '갤럭시 S26 울트라', listPrice: 1797400, priceSource: '삼성전자 뉴스룸 256GB (2026-02-26 공개)' },
+  { model: 'AIP17', petname: '아이폰 17', listPrice: 1450000, priceSource: 'Apple 공식 판매가 256GB (2026-09-10 인상 후 · 2026-12-15 확인)' },
+  { model: 'AIP17P', petname: '아이폰 17 프로', listPrice: 1790000, priceSource: 'Apple 뉴스룸 256GB (2025-09-09 출시가 · 한국 공식 판매 종료, 유통 재고 판매)' },
+  { model: 'AIP17PM', petname: '아이폰 17 프로 맥스', listPrice: 1990000, priceSource: 'Apple 뉴스룸 256GB (2025-09-09 출시가 · 한국 공식 판매 종료, 유통 재고 판매)' },
+  { model: 'AIPA', petname: '아이폰 에어', listPrice: 1790000, priceSource: 'Apple 공식 판매가 256GB (2026-09-10 인상 후 · 2026-12-15 확인)' },
+  { model: 'SM-F966NK', petname: '갤럭시 Z Fold7', listPrice: 2379300, priceSource: '삼성전자 뉴스룸 256GB (2025-07-25 출시)' },
+  { model: 'SM-F766NK', petname: '갤럭시 Z Flip7', listPrice: 1485000, priceSource: '삼성전자 뉴스룸 256GB (2025-07-25 출시)' },
+  { model: 'SM-S937NK', petname: '갤럭시 S25 엣지', listPrice: 1496000, priceSource: '삼성전자 뉴스룸 256GB (2025-05-23 출시)' },
+  { model: 'SM-S931N', petname: '갤럭시 S25', listPrice: 1155000, priceSource: '삼성전자 뉴스룸 256GB (2025-01-23)' },
+  { model: 'SM-S936NK', petname: '갤럭시 S25 플러스', listPrice: 1353000, priceSource: '삼성전자 뉴스룸 256GB (2025-01-23)' },
+  { model: 'SM-S938NK', petname: '갤럭시 S25 울트라', listPrice: 1698400, priceSource: '삼성전자 뉴스룸 256GB (2025-01-23)' },
+  { model: 'SM-S741NK', petname: '갤럭시 S26 FE', listPrice: 1045000, priceSource: '삼성전자 뉴스룸 256GB (2026-09-03 국내 출시)' },
+  { model: 'AIP17E', petname: '아이폰 17e', listPrice: 1150000, priceSource: 'Apple 공식 판매가 256GB (2026-09-10 인상 후 · 2026-12-15 확인)' },
   { model: 'SM-S731N', petname: '갤럭시 S25 FE', listPrice: 946000, priceSource: '삼성전자 뉴스룸 256GB (2025-09-18)' },
-  { model: 'SM-S931N', petname: '갤럭시 S25', listPrice: 1155000, priceSource: '삼성전자 뉴스룸 256GB (2025-01-22)' },
+  { model: 'SM-A376NK', petname: '갤럭시 A37 5G', listPrice: 598400, priceSource: '삼성전자 뉴스룸 128GB (2026-06-18 국내 출시)' },
+  { model: 'SM-A366NK', petname: '갤럭시 A36 5G', listPrice: 499400, priceSource: '삼성전자·T 다이렉트샵 128GB (2025-06-12 국내 출시)' },
+  { model: 'SM-A276K', petname: '갤럭시 Jump 5', listPrice: 545600, priceSource: 'KT 단독 출시 128GB (2026-07-02 · KT 전용 모델)' },
+  { model: 'SM-M366K', petname: '갤럭시 Jump 4', listPrice: 449900, priceSource: 'KT 단독 출시 128GB (2025년 · KT 전용 모델)' },
+  { model: 'MI-RMN14K', petname: '레드미 노트 14S 5G', listPrice: 0, priceSource: '출고가 미확인 (한국 미출시 모델 — 국내 통신사·제조사 출고가 확인 안 됨)' },
+  { model: 'XT2601-2K', petname: '모토로라 엣지70', listPrice: 550000, priceSource: '모토로라코리아·KT플라자 256GB (2026-01-22 국내 출시)' },
+  { model: 'XT2621-4K', petname: '모토로라 g77', listPrice: 396000, priceSource: '모토로라코리아·KT플라자 256GB (2026-04-24 국내 출시)' },
+  { model: 'XT2529-2K', petname: '모토로라 G56 5G', listPrice: 330000, priceSource: '모토로라코리아 256GB (2025-08-14 국내 출시)' },
+  { model: 'SM-A185NK-KP', petname: '산리오캐릭터즈 키즈폰', listPrice: 451000, priceSource: 'KT플라자·KT샵 128GB (2026-11 출시)' },
+  { model: 'SM-A185NK', petname: '갤럭시 A18', listPrice: 425700, priceSource: '삼성전자·KT플라자 128GB (2026-10-30 국내 출시)' },
+  { model: 'SM-A175NK-KP', petname: '폼폼푸린 키즈폰', listPrice: 349800, priceSource: 'KT스토어 128GB (2025-12 출시)' },
+  { model: 'SM-A175NK', petname: '갤럭시 A17', listPrice: 319000, priceSource: '삼성전자 뉴스룸 128GB (2025-11-07 국내 출시)' },
+  { model: 'AT-M130K', petname: '시나모롤 키즈폰', listPrice: 320100, priceSource: 'KT 단독 출시 128GB (2024-01-05 · 에이엘티 AT-M130K)' },
+  { model: 'MI-RM14CK', petname: '레드미 14C', listPrice: 149600, priceSource: '샤오미코리아 128GB(4GB+128GB) (2024-10-18 국내 출시 · 256GB는 199,100원)' },
+  { model: 'Z2339K', petname: 'ZTE 블레이드 폴더', listPrice: 205700, priceSource: 'KT플라자 Z2339K(클래식 폴더) 64GB (2025-03 출시)' },
+  /* ---------- 단가표에는 없지만 매장에서 쓰는 모델 ---------- */
+  { model: 'SM-A166N', petname: '갤럭시 A16', listPrice: 0, priceSource: '출고가 미확인 (A16 LTE SM-A165N은 319,000원 — 모델 코드가 달라 확인 필요)' },
   { model: 'AIP16E', petname: '아이폰 16e', listPrice: 990000, priceSource: 'Apple 뉴스룸 128GB (2025-02-19)' },
-  { model: 'AIP17P', petname: '아이폰 17 프로', listPrice: 1782000, priceSource: 'Apple·통신사 공식가 256GB' },
-  { model: 'AIP17', petname: '아이폰 17', listPrice: 1450000, priceSource: 'Apple 공식가 256GB (2026-09 인상 후)' },
-  { model: 'AIP17PM', petname: '아이폰 17 프로 맥스', listPrice: 1980000, priceSource: '통신사 시세표 출고가 256GB (2026-11-15)' },
-  { model: 'AIP17E', petname: '아이폰 17e', listPrice: 1150000, priceSource: 'Apple 공식가 256GB (2026-09 인상 후)' },
-  { model: 'AIP-AIR', petname: '아이폰 에어', listPrice: 1790000, priceSource: 'Apple 공식가 256GB (2026-09 인상 후)' },
-  { model: 'AIP18P', petname: '아이폰 18 프로', listPrice: 1990000, priceSource: '출시 보도 기준 256GB 199만원부터 (2026-09)' },
   { model: 'SM-L705N', petname: '갤럭시 워치8', listPrice: 899800, priceSource: 'T 다이렉트샵 갤럭시 워치 울트라 47mm(2025) SM-L705N 출고가' }
 ];
 
@@ -1411,10 +1495,96 @@ const DEC_2026_MRA01_NOTE = '1월 정책 및 공시지원금 미운영 예정';
 const DEC_2026_MRA01_SEG_MAP = [0, 0, 1, 2, 2, 3, 3];
 const DEC_2026_MRA01_SEED_VERSION = 1;
 const DEC_2026_MRA01_GUIDE = '12월 1일 개통부터 적용하는 소매 기본 정책입니다. · 기본지급: 회선 181일 유지, 요금제는 010 181일·그 외 121일 유지 · 기본지급 대상 외 30K 지급: 12개월 약정 개통, 직전 개통일 포함 180일 이내 기변, 37K 미만 요금제 개통';
+/*
+ * 그룹 표기(한 행에 여러 모델) → 모델별 단일 행
+ *   · 정책 금액(groups)은 그룹 행 값을 그대로 복제하고, 사진 순서를 유지합니다.
+ *   · 코드는 정책표에 적힌 표기(K = KT 단말) 그대로 둡니다. (SM-S942NK · SM-S947NK · SM-S948NK)
+ *   · SM-S942(7,8)NK = SM-S942 + 끝자리 7·8 → SM-S947 · SM-S948 (삼성전자서비스 사양표로 확인)
+ *   · SM-S931(6,8)NK = SM-S931 + 끝자리 6·8 → SM-S936 · SM-S938 (삼성전자서비스 사양표로 확인)
+ */
+const MODEL_GROUP_SPLIT = {
+  'SM-S942(7,8)NK(NEW)': [
+    { model: 'SM-S942NK', petname: '갤럭시 S26' },
+    { model: 'SM-S947NK', petname: '갤럭시 S26 플러스' },
+    { model: 'SM-S948NK', petname: '갤럭시 S26 울트라' }
+  ],
+  'AIP17(P,PM)(NEW)': [
+    { model: 'AIP17', petname: '아이폰 17' },
+    { model: 'AIP17P', petname: '아이폰 17 프로' },
+    { model: 'AIP17PM', petname: '아이폰 17 프로 맥스' }
+  ],
+  'AIP18P,PM': [
+    { model: 'AIP18P', petname: '아이폰 18 프로' },
+    { model: 'AIP18PM', petname: '아이폰 18 프로 맥스' }
+  ],
+  'SM-S931(6,8)NK': [
+    { model: 'SM-S931NK', petname: '갤럭시 S25' },
+    { model: 'SM-S936NK', petname: '갤럭시 S25 플러스' },
+    { model: 'SM-S938NK', petname: '갤럭시 S25 울트라' }
+  ]
+};
+/* 위 표에 없는 그룹 표기도 같은 규칙으로 풀어 봅니다. (직접 입력한 단가 행 대비)
+   · (6,8) 처럼 숫자만 묶였으면 앞 코드의 마지막 숫자를 바꿔 끼우고,
+   · (P,PM) 처럼 글자만 묶였으면 앞 코드 뒤에 붙입니다.
+   · 뒤에 남은 (NEW) 같은 표시는 코드가 아니므로 뻐집니다. */
+function expandGroupModelCode(code) {
+  const t = String(code == null ? '' : code).trim().toUpperCase();
+  const open = t.indexOf('(');
+  if (!t || open <= 0) return [t];
+  const close = t.indexOf(')', open);
+  if (close === -1) return [t];
+  const head = t.slice(0, open);
+  const alts = t.slice(open + 1, close).split(/[,，]/).map(function (v) { return v.trim(); }).filter(Boolean);
+  const tail = t.slice(close + 1).replace(/\([^)]*\)/g, '');
+  if (!head.trim() || !alts.length) return [t];
+  const digitAlts = alts.every(function (a) { return /^\d+$/.test(a); });
+  const wordAlts = alts.every(function (a) { return /^[A-Z]+$/.test(a); });
+  if (digitAlts) {
+    if (!/\d$/.test(head)) return [head + tail];
+    return [head + tail].concat(alts.map(function (a) { return head.replace(/\d$/, '') + a + tail; }));
+  }
+  if (wordAlts) return [head + tail].concat(alts.map(function (a) { return head + a + tail; }));
+  return [t];
+}
+/* 한 행에 여러 모델이 묶인 단가 행(model 에 괄호·쉼표가 있는 행)을 모델별 행으로 나눕니다.
+   · 금액·비고·출처는 그대로 복제하고, 이미 같은 모델 행이 있으면 그 행을 남깁니다.
+   · 여러 번 불러도 결과가 같습니다. (나누고 나면 그룹 행이 남지 않음) */
+function splitGroupUnitRows(db) {
+  if (!db || !Array.isArray(db.unitPrices)) return 0;
+  let changed = 0;
+  const out = [];
+  const has = function (r, model) {
+    return out.some(function (x) {
+      return x && x.month === r.month && x.code === r.code && x.segment === r.segment &&
+        String(x.model || '').trim().toUpperCase() === String(model).toUpperCase();
+    });
+  };
+  db.unitPrices.forEach(function (r) {
+    if (!r || typeof r !== 'object') { out.push(r); return; }
+    const model = String(r.model || '').trim();
+    if (!model || !/[(),]/.test(model)) { out.push(r); return; }
+    const known = MODEL_GROUP_SPLIT[model.replace(/[\s\u00a0]/g, '').toUpperCase()];
+    const parts = known || expandGroupModelCode(model).map(function (code) { return { model: code, petname: '' }; });
+    if (!parts.length || (parts.length === 1 && String(parts[0].model).toUpperCase() === model.toUpperCase())) {
+      out.push(r);
+      return;
+    }
+    parts.forEach(function (p) {
+      if (has(r, p.model)) return;
+      out.push(Object.assign({}, r, { id: uid('up'), model: p.model, petname: p.petname || r.petname || '' }));
+    });
+    changed += 1;
+  });
+  if (changed) db.unitPrices = out;
+  return changed;
+}
+
 const DEC_2026_MRA01_ROWS = [
-  { model: 'AIPD', petname: 'iPhone Duo', red: false,
+  { model: 'AIPD', petname: '아이폰 듀오', red: false,
     groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
-  { model: 'AIP18P,PM', petname: 'iPhone 18 Pro,ProMax', red: false,
+  { model: 'AIP18P', petname: '아이폰 18 프로', red: false,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'AIP18PM', petname: '아이폰 18 프로 맥스', red: false,
     groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
   { model: 'SM-F976NK', petname: '갤럭시 Z Fold8 Ultra', red: false,
     groups: [[150,100,100],[100,100,100],[50,50,50],[50,50,50]] },
@@ -1422,11 +1592,19 @@ const DEC_2026_MRA01_ROWS = [
     groups: [[150,100,100],[100,70,70],[50,50,50],[50,50,50]] },
   { model: 'SM-F776NK', petname: '갤럭시 Z Flip8', red: false,
     groups: [[150,100,100],[100,100,100],[50,50,50],[50,50,50]] },
-  { model: 'SM-S942(7,8)NK(NEW)', petname: '갤럭시 S26(Plus,Ultra)(NEW)', red: false,
+  { model: 'SM-S942NK', petname: '갤럭시 S26', red: false,
     groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
-  { model: 'AIP17(P,PM)(NEW)', petname: 'iPhone 17(Pro,Max)(NEW)', red: false,
+  { model: 'SM-S947NK', petname: '갤럭시 S26 플러스', red: false,
     groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
-  { model: 'AIPA', petname: 'iPhone Air', red: false,
+  { model: 'SM-S948NK', petname: '갤럭시 S26 울트라', red: false,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'AIP17', petname: '아이폰 17', red: false,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'AIP17P', petname: '아이폰 17 프로', red: false,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'AIP17PM', petname: '아이폰 17 프로 맥스', red: false,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'AIPA', petname: '아이폰 에어', red: false,
     groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
   { model: 'SM-F966NK', petname: '갤럭시 Z Fold7', red: true,
     groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
@@ -1434,11 +1612,15 @@ const DEC_2026_MRA01_ROWS = [
     groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
   { model: 'SM-S937NK', petname: '갤럭시 S25 엣지', red: true,
     groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
-  { model: 'SM-S931(6,8)NK', petname: '갤럭시 S25(Plus,Ultra)', red: true,
+  { model: 'SM-S931NK', petname: '갤럭시 S25', red: true,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'SM-S936NK', petname: '갤럭시 S25 플러스', red: true,
+    groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
+  { model: 'SM-S938NK', petname: '갤럭시 S25 울트라', red: true,
     groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
   { model: 'SM-S741NK', petname: '갤럭시 S26 FE', red: false,
     groups: [[100,100,100],[70,70,70],[50,50,50],[50,50,50]] },
-  { model: 'AIP17E', petname: 'iPhone 17e', red: true,
+  { model: 'AIP17E', petname: '아이폰 17e', red: true,
     groups: [[100,100,100],[50,50,50],[50,50,50],[50,50,50]] },
   { model: 'SM-S731NK', petname: '갤럭시 S25 FE', red: true,
     groups: [[100,100,100],[50,50,50],[50,50,50],[50,50,50]] },
@@ -1477,6 +1659,22 @@ const DEC_2026_MRA01_ROWS = [
 /* 사진 단가(천 원) → 저장 단가(원). 매장 기준 −30,000원을 뺍니다. */
 function dec2026Unit(photoValue) {
   return Math.round(Number(photoValue) || 0) * 1000 - DEC_2026_MRA01_CUT;
+}
+
+/* MODEL_MASTER(상수) 에서 같은 기기를 찾습니다 — K 표기·코드만 다른 같은 모델도 포함 */
+function modelMasterSeed(model, petname) {
+  const key = modelCodeKey(model || petname);
+  const exact = MODEL_MASTER.find(function (m) { return modelCodeKey(m.model) === key; });
+  if (exact) return exact;
+  let hit = null;
+  let best = 0;
+  let tied = false;
+  MODEL_MASTER.forEach(function (m) {
+    const s = modelMatchScore(model || '', petname || '', m);
+    if (s > best) { best = s; hit = m; tied = false; }
+    else if (s && s === best) tied = true;
+  });
+  return best >= 70 && !tied ? hit : null;
 }
 
 /* 예시 정책·단가를 DB에 채웁니다. (이미 있으면 건드리지 않음) */
@@ -1573,7 +1771,7 @@ function ensurePolicyUnitSeed(db, demoRows) {
   // 단가가 확인되지 않은 아이폰 라인업 — 모델·구간만 잡아 두고 미운영(0)으로 비워 둡니다.
   const zeroTiers = SEGMENT_KEYS.map(function () { return [0, 0, 0]; });
   UNPRICED_MODELS.forEach(function (model) {
-    const master = MODEL_MASTER.find(function (m) { return m.model === model; }) || {};
+    const master = modelMasterSeed(model) || {};
     put('MRA-03', model, master.petname || '', zeroTiers, true);
     put('MRA-01', model, master.petname || '', zeroTiers, true);
   });
@@ -1653,29 +1851,105 @@ function ensureDecemberMRA01Seed(db) {
   // 모델 마스터 — 단가표에 있는 모델은 목록에서 고를 수 있게 이름만 올려 둡니다. (출고가는 확인 전까지 0)
   if (!Array.isArray(db.modelMaster)) db.modelMaster = [];
   const have = {};
-  db.modelMaster.forEach(function (m) { if (m && m.model) have[String(m.model).toUpperCase()] = true; });
+  db.modelMaster.forEach(function (m) { if (m && m.model) have[modelCodeKey(m.model)] = true; });
   DEC_2026_MRA01_ROWS.forEach(function (item) {
-    if (have[String(item.model).toUpperCase()]) return;
-    db.modelMaster.push({ model: item.model, petname: item.petname, listPrice: 0, priceSource: '출고가 미확인 (2026-12 정책표)', source: 'telnara-2026-12' });
-    have[String(item.model).toUpperCase()] = true;
+    const key = modelCodeKey(item.model);
+    if (have[key]) return;
+    const src = modelMasterSeed(item.model, item.petname) || {};
+    db.modelMaster.push({
+      model: item.model, petname: item.petname,
+      listPrice: amountNum(src.listPrice) || 0,
+      priceSource: src.priceSource || '출고가 미확인 (2026-12 정책표)',
+      source: 'telnara-2026-12'
+    });
+    have[key] = true;
   });
 
   db.decSeedVersion = DEC_2026_MRA01_SEED_VERSION;
   return added;
 }
 
-/* 모델 마스터 — 없는 모델만 추가하고, 이미 있는 모델의 출고가는 그대로 둡니다. */
+/* 모델 마스터 — 한 행에 여러 모델이 묶인 항목을 모델별로 나누고, K 표기만 다른 같은 모델을 하나로
+   합친 뒤, MODEL_MASTER 에서 확인한 출고가를 채웁니다.
+   · 시스템이 넣어 둔 항목(source 가 telnara- 로 시작하거나 비어 있음)은 확인된 값으로 맞춥니다.
+   · 사용자가 넣은 출고가(0 이 아닌 값)는 그대로 둡니다. */
 function ensureModelMaster(db) {
   db = db || DB;
-  if (!db) return;
+  if (!db) return 0;
   if (!Array.isArray(db.modelMaster)) db.modelMaster = [];
-  const have = {};
-  db.modelMaster.forEach(function (m) { if (m && m.model) have[String(m.model).toUpperCase()] = true; });
-  MODEL_MASTER.forEach(function (m) {
-    if (have[String(m.model).toUpperCase()]) return;
-    db.modelMaster.push(Object.assign({}, m, { source: 'telnara-2026-11' }));
-    have[String(m.model).toUpperCase()] = true;
+  let changed = 0;
+  // ① 그룹 표기 항목 → 모델별 항목
+  const split = [];
+  db.modelMaster.forEach(function (m) {
+    if (!m || typeof m !== 'object') return;
+    const model = String(m.model || '').trim();
+    if (model && /[(),]/.test(model)) {
+      const known = MODEL_GROUP_SPLIT[model.replace(/[\s\u00a0]/g, '').toUpperCase()];
+      const parts = known || expandGroupModelCode(model).map(function (code) { return { model: code, petname: '' }; });
+      if (parts.length > 1) {
+        parts.forEach(function (p) {
+          split.push(Object.assign({}, m, { model: p.model, petname: p.petname || '' }));
+        });
+        changed += 1;
+        return;
+      }
+    }
+    split.push(m);
   });
+  // ② K 표기만 다른 같은 모델은 한 항목으로 (출고가가 확인된 쪽을 대표로)
+  const merged = [];
+  const pos = {};
+  split.forEach(function (m) {
+    if (!m || typeof m !== 'object') return;
+    const model = String(m.model || '').trim();
+    if (!model) { merged.push(m); return; }
+    const key = modelCodeKey(model);
+    if (pos[key] === undefined) { pos[key] = merged.length; merged.push(m); return; }
+    const keep = merged[pos[key]];
+    changed += 1;
+    if (!amountNum(keep.listPrice) && amountNum(m.listPrice)) {
+      m.petname = String(m.petname || keep.petname || '').trim();
+      merged[pos[key]] = m;
+      return;
+    }
+    if (!String(keep.petname || '').trim() && m.petname) keep.petname = m.petname;
+    if (!String(keep.priceSource || '').trim() && m.priceSource) keep.priceSource = m.priceSource;
+  });
+  db.modelMaster = merged;
+  // ③ MODEL_MASTER 의 확인된 출고가·출처 채우기 (없는 모델은 목록에 추가)
+  const idx = {};
+  db.modelMaster.forEach(function (m, i) {
+    if (!m || !m.model) return;
+    const k = modelCodeKey(m.model);
+    if (idx[k] === undefined) idx[k] = i;
+  });
+  MODEL_MASTER.forEach(function (src) {
+    const key = modelCodeKey(src.model);
+    const want = amountNum(src.listPrice) || 0;
+    const at = idx[key];
+    if (at === undefined) {
+      db.modelMaster.push({ model: src.model, petname: src.petname, listPrice: want, priceSource: src.priceSource || '', source: 'telnara-2026-12' });
+      idx[key] = db.modelMaster.length - 1;
+      changed += 1;
+      return;
+    }
+    const m = db.modelMaster[at];
+    if (!m) return;
+    if (!String(m.petname || '').trim() && src.petname) { m.petname = src.petname; changed += 1; }
+    const system = !String(m.source || '').trim() || String(m.source).indexOf('telnara-') === 0;
+    if (system) {
+      if (amountNum(m.listPrice) !== want || String(m.priceSource || '') !== String(src.priceSource || '')) {
+        m.listPrice = want;
+        m.priceSource = src.priceSource || '';
+        changed += 1;
+      }
+    } else if (!amountNum(m.listPrice) && want) {
+      m.listPrice = want;
+      m.priceSource = src.priceSource || '';
+      changed += 1;
+    }
+  });
+  return changed;
 }
 
 /* -------------------------------- 조회/집계 -------------------------------- */
