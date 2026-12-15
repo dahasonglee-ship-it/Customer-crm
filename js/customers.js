@@ -69,6 +69,7 @@ function profileCard(c) {
       '<button class="btn small soft" data-action="consult-add" data-customer="' + c.id + '">상담 기록</button>' +
       '<button class="btn small" data-action="reservation-add" data-customer="' + c.id + '">방문 예약</button>' +
       '<button class="btn small" data-action="customer-edit" data-id="' + c.id + '">정보 수정</button>' +
+      (isAdmin() ? '<button class="btn small danger ghost" data-action="customer-delete" data-id="' + c.id + '" title="삭제" aria-label="삭제">🗑️ 삭제</button>' : '') +
     '</div>' +
   '</article>';
 }
@@ -280,6 +281,7 @@ function customerRows() {
         '<button class="icon-mini" data-action="customer-detail" data-id="' + c.id + '" title="전체 이력" aria-label="전체 이력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg></button>' +
         '<button class="icon-mini" data-action="customer-edit" data-id="' + c.id + '" title="수정" aria-label="수정"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>' +
         '<button class="icon-mini" data-action="customer-archive" data-id="' + c.id + '" title="보관" aria-label="보관"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/></svg></button>' +
+        (isAdmin() ? '<button class="icon-mini" data-action="customer-delete" data-id="' + c.id + '" title="삭제" aria-label="삭제">' + iconTrash() + '</button>' : '') +
       '</div></td>' +
     '</tr>';
   }).join('');

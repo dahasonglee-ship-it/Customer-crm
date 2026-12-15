@@ -7,8 +7,8 @@
    · 새 버전이 배포되면 CACHE_VERSION 을 올리세요. install 에서 skipWaiting,
      activate 에서 옛 캐시 삭제 + clients.claim 으로 옛 화면이 계속 뜨는 일을 막습니다.
    ============================================================================ */
-/* v18 — 예시 자료 없이 빈 화면으로 시작하고, SM-A166N(갤럭시 A16)을 목록에서 지운 버전 */
-const CACHE_VERSION = 'customer-crm-v18';
+/* v19 — 고객관리 목록 행(과 빠른 조회 카드)에서도 관리자가 바로 삭제하는 버전 */
+const CACHE_VERSION = 'customer-crm-v19';
 const CACHE_NAME = CACHE_VERSION;
 
 const APP_SHELL = [

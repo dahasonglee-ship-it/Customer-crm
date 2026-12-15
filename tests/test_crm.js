@@ -2746,7 +2746,7 @@ check('v18 — 처음 여는 기기·브라우저는 고객·개통·상담 0건
   eq(DB.reservations.length, 0, '예약');
   eq(DB.events.length, 0, '일정');
   eq(DB.storeName, '내 매장', '매장 이름 기본값');
-  eq(DB.version, 18, '앱 버전');
+  eq(DB.version, APP_VERSION, '앱 버전');
   ok(DB.unitPrices.length > 0, '단가표는 들어 있어야 합니다');
 });
 
@@ -2868,5 +2868,74 @@ check('v18 — 설정 화면에 예시 데이터 넣기·비우기 버튼이 없
   ok(html.indexOf('start-my-store') === -1, '예시 데이터 비우기 버튼 없음');
   ok(html.indexOf('예시 데이터') === -1, '예시 데이터 안내 없음');
   ok(html.indexOf('자료 시작 상태') !== -1, '시작 상태 안내');
+  Auth.logout();
+});
+
+/* ==========================================================================
+   v19 — 고객관리 목록 행 · 빠른 조회 카드에서 바로 삭제 (관리자 전용)
+   ========================================================================== */
+
+check('v19 — 관리자 고객관리 목록 행마다 삭제(휴지통) 버튼이 있다', function () {
+  loginAdmin();
+  DB = seedData();
+  App.customerFilter = '전체'; App.customerView = '전체'; App.customerListQuery = ''; App.customerMonth = null;
+  var html = renderCustomers({});
+  ok(DB.customers.length > 0, '시험 자료에 고객이 있어야 합니다');
+  ok(html.indexOf('data-action="customer-delete"') !== -1, '목록에 삭제 버튼이 있어야 합니다');
+  DB.customers.forEach(function (c) {
+    ok(html.indexOf('data-action="customer-delete" data-id="' + c.id + '"') !== -1, c.name + ' 행 삭제 버튼');
+  });
+  ok(html.indexOf('title="삭제"') !== -1 && html.indexOf('aria-label="삭제"') !== -1, 'title·aria-label="삭제"');
+  // 삭제 버튼은 기존 행 버튼(전체 이력·수정·보관) 옆, row-actions 안에 들어갑니다.
+  var rowActions = html.split('class="row-actions"')[1] || '';
+  ok(rowActions.indexOf('customer-delete') !== -1, 'row-actions 안에 삭제 버튼');
+  ok(rowActions.indexOf('customer-detail') !== -1 && rowActions.indexOf('customer-edit') !== -1 &&
+     rowActions.indexOf('customer-archive') !== -1, '기존 세 버튼은 그대로');
+  // 상세 화면·빠른 조회 카드에도 그대로 있습니다.
+  ok(customerDetailHtml(DB.customers[0]).indexOf('data-action="customer-delete"') !== -1, '상세 화면 삭제 버튼');
+  ok(profileCard(DB.customers[0]).indexOf('data-action="customer-delete"') !== -1, '빠른 조회 카드 삭제 버튼');
+  Auth.logout();
+});
+
+check('v19 — 비관리자에게는 목록·빠른 조회·상세 어디에도 삭제 버튼이 없다', function () {
+  loginStaff();
+  DB = seedData();
+  App.customerFilter = '전체'; App.customerView = '전체'; App.customerListQuery = ''; App.customerMonth = null;
+  var html = renderCustomers({});
+  ok(html.length > 500, '고객 화면은 그대로 그려져야 합니다');
+  eq(isAdmin(), false);
+  eq(html.indexOf('customer-delete'), -1, '목록');
+  eq(profileCard(DB.customers[0]).indexOf('customer-delete'), -1, '빠른 조회 카드');
+  eq(customerDetailHtml(DB.customers[0]).indexOf('customer-delete'), -1, '상세');
+  eq(ADMIN_ONLY_ACTIONS['customer-delete'], '고객 삭제', '실행도 관리자 전용으로 막혀 있어야 합니다');
+  Auth.logout();
+});
+
+check('v19 — 목록 행 삭제 버튼으로 고객과 연결 기록이 함께 지워지고 다른 고객은 그대로', function () {
+  loginAdmin();
+  DB = seedData();
+  var keep = DB.customers[1];
+  var keepActs = DB.activations.filter(function (a) { return a.customerId === keep.id; }).length;
+  var target = DB.customers[0];
+  var id = target.id;
+  var now = new Date().toISOString();
+  DB.activations.push({ id: 'a_v19', customerId: id, type: '무선', device: '갤럭시 S26 (SM-S942NK)', plan: '베이직 30GB', date: '2026-12-15', status: '개통완료', rebates: [100000], createdAt: now, updatedAt: now });
+  DB.changes.push({ id: 'ch_v19', customerId: id, kind: '요금제 변경', title: 'v19 시험', dueDate: '2026-12-20', status: '예정', createdAt: now, updatedAt: now });
+  DB.accessories.push({ id: 'ac_v19', customerId: id, item: 'v19 시험 케이스', price: 10000, status: '주문접수', orderDate: '2026-12-15', createdAt: now, updatedAt: now });
+  DB.cards.push({ id: 'cd_v19', customerId: id, kind: '제휴카드', title: 'v19 시험', date: '2026-12-15', status: '신청', createdAt: now, updatedAt: now });
+  DB.reservations.push({ id: 'r_v19', customerId: id, date: '2026-12-20', time: '15:00', purpose: 'v19 시험', status: '예약', createdAt: now, updatedAt: now });
+  DB.consultations.push({ id: 's_v19', customerId: id, date: '2026-12-15', channel: '방문', content: 'v19 시험', createdAt: now, updatedAt: now });
+  DB.events.push({ id: 'e_v19', customerId: id, date: '2026-12-20', title: 'v19 시험', kind: '상담', createdAt: now, updatedAt: now });
+
+  var before = DB.customers.length;
+  ACTIONS['customer-delete']({ dataset: { id: id } });
+
+  eq(DB.customers.length, before - 1, '고객 수');
+  ok(!DB.customers.some(function (c) { return c.id === id; }), '대상 고객이 남으면 안 됩니다');
+  ['activations', 'changes', 'accessories', 'cards', 'reservations', 'consultations', 'events'].forEach(function (k) {
+    eq(DB[k].filter(function (x) { return x.customerId === id; }).length, 0, k + ' 연결 기록');
+  });
+  ok(DB.customers.some(function (c) { return c.id === keep.id; }), '다른 고객은 그대로');
+  eq(DB.activations.filter(function (a) { return a.customerId === keep.id; }).length, keepActs, '다른 고객 개통은 그대로');
   Auth.logout();
 });

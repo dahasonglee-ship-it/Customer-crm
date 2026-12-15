@@ -125,8 +125,8 @@ def html_checks(root: pathlib.Path) -> list:
           'data-role-badge' in html and html.count('data-action="auth-logout"') >= 2,
           "배지·로그아웃 버튼 확인")
     sw = (root / "sw.js").read_text(encoding="utf-8")
-    check("sw.js 캐시 버전이 customer-crm-v18 이다",
-          "customer-crm-v18" in sw, "CACHE_VERSION 확인")
+    check("sw.js 캐시 버전이 customer-crm-v19 이다",
+          "customer-crm-v19" in sw, "CACHE_VERSION 확인")
     check("sw.js 가 Firebase SDK·구글 로그인 요청을 가로채지 않는다",
           "isExternalService" in sw and "gstatic" in sw, "외부 SDK 예외 확인")
     check("sw.js 가 js/skill.js 를 캐시 목록에 넣었다",
