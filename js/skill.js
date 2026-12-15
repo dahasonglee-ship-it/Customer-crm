@@ -5,15 +5,20 @@
    · telnara-SC 화면/코드 조사 결과(downloads/customer-crm/ref-skill-metrics-spec.md)를
      그대로 옮겨 와 우리 자료 구조에 맞춰 계산합니다.
    · 모수(분모)는 그 달 무선 개통 실적 중 아래 조건을 통과한 건수입니다.
-   · 기준표는 달마다 1개. 2026-11 및 그 이전은 기본 기준표로 고정(수정 불가),
-     2026-12 이후는 저장한 기준표를 씁니다. (DB.skillCriteria → localStorage 저장)
+   · 기준표는 달마다 1개. 2026-11 및 그 이전은 4개 항목 기본 기준표로 고정(수정 불가),
+     2026-12 부터는 12월 MRA-00-02 기준표(5개 항목)를 바로 적용하고, 저장본이 있으면
+     그 달 저장본을 씁니다. (DB.skillCriteria → localStorage 저장)
    ========================================================================== */
 
 const SKILL_BUILTIN_THROUGH_MONTH = '2026-11';
+/* 2026-12 부터 새로 생긴 지표 — 캐치콜플러스 유치율 (50%↑ 5P / 55%↑ 10P, M+4개월 차 유지) */
+const SKILL_FIRST_EXTRA_MONTH = '2026-12';
 const SKILL_INDICATOR_KEYS = ['choice110', 'essentialL', 'phoneCare', 'affiliateLife'];
+const SKILL_INDICATOR_KEYS_EXTRA = ['catchCallPlus'];
 const SKILL_INDICATOR_LABELS = {
   choice110: '110K 이상 초이스',
   essentialL: '필수팩L 유치율',
+  catchCallPlus: '캐치콜플러스 유치율',
   phoneCare: '365폰케어',
   affiliateLife: '제휴카드+상조'
 };
@@ -21,7 +26,7 @@ const SKILL_INDICATOR_LABELS = {
 /* 개통 '구분' — 실력지표 모수 판정에 쓰입니다. */
 const SKILL_BIZ_TYPES = ['휴대폰', '세컨디바이스', '중고/자급/선불/USIM', '키즈'];
 /* 부가서비스 빠른 선택 — 110K 가중치(1.2/1.5/1.7)와 필수팩L 유치율 판정에 쓰입니다. */
-const SKILL_ADDON_OPTIONS = ['필수팩L', '글로벌FREE', '유튜브', '디바이스', '삼성', '가전', '넷플릭스', '구글AI'];
+const SKILL_ADDON_OPTIONS = ['필수팩L', '캐치콜플러스', '글로벌FREE', '유튜브', '디바이스', '삼성', '가전', '넷플릭스', '구글AI'];
 const SKILL_INSURANCE_OPTIONS = [
   { value: '', label: '미가입' },
   { value: '365폰케어', label: '365폰케어' },
@@ -71,6 +76,31 @@ const DEFAULT_SKILL_CONFIG = {
   }
 };
 
+/* 2026-12 부터 쓰는 캐치콜플러스 유치율 기본 구간 — 50% 이상 5P / 55% 이상 10P */
+const SKILL_CATCH_CALL_INDICATOR = { maxPoints: 10, tiers: [{ minRate: 55, points: 10 }, { minRate: 50, points: 5 }] };
+/* 항목별 기본 구간 — 기준표에 그 항목이 비어 있으면 이 값으로 채웁니다. */
+const SKILL_INDICATOR_DEFAULTS = {
+  choice110: DEFAULT_SKILL_CONFIG.indicators.choice110,
+  essentialL: DEFAULT_SKILL_CONFIG.indicators.essentialL,
+  phoneCare: DEFAULT_SKILL_CONFIG.indicators.phoneCare,
+  affiliateLife: DEFAULT_SKILL_CONFIG.indicators.affiliateLife,
+  catchCallPlus: SKILL_CATCH_CALL_INDICATOR
+};
+/* 2026-12 MRA-00-02 기본 기준표 — 11월 표에 캐치콜플러스 유치율을 더한 5개 항목입니다. */
+const SKILL_BUILTIN_2026_12 = {
+  targetPoints: DEFAULT_SKILL_CONFIG.targetPoints,
+  minPerfCount: DEFAULT_SKILL_CONFIG.minPerfCount,
+  gradeTable: DEFAULT_SKILL_CONFIG.gradeTable,
+  indicators: Object.assign({}, DEFAULT_SKILL_CONFIG.indicators, { catchCallPlus: SKILL_CATCH_CALL_INDICATOR })
+};
+/* 그 달에 쓰는 지표 항목 — 2026-11 이하는 4개, 2026-12 부터는 캐치콜플러스를 더한 5개 */
+function skillIndicatorKeysForMonth(month) {
+  const t = skillMonthKeyOnly(month);
+  return (!!t && t >= SKILL_FIRST_EXTRA_MONTH)
+    ? SKILL_INDICATOR_KEYS.concat(SKILL_INDICATOR_KEYS_EXTRA)
+    : SKILL_INDICATOR_KEYS.slice();
+}
+
 /* ------------------------------- 기준표 정규화 ------------------------------- */
 function skillRound1(v) { return Math.round(Number(v) * 10) / 10; }
 function skillClamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
@@ -96,7 +126,7 @@ function skillCloneConfig(cfg) {
     indicators: {},
     copiedFrom: String((cfg && cfg.copiedFrom) || '')
   };
-  SKILL_INDICATOR_KEYS.forEach(function (k) {
+  skillIndicatorKeysForMonth(out.month).forEach(function (k) {
     const src = (cfg.indicators && cfg.indicators[k]) || {};
     out.indicators[k] = { maxPoints: src.maxPoints, tiers: (src.tiers || []).map(function (t) { return { minRate: t.minRate, points: t.points }; }) };
   });
@@ -139,9 +169,11 @@ function skillNormalizeGrades(list) {
 }
 function skillNormalizeConfig(raw, month) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const key = skillMonthKeyOnly(month) || skillMonthKeyOnly(src.month);
   const indicators = {};
-  SKILL_INDICATOR_KEYS.forEach(function (k) {
-    const base = DEFAULT_SKILL_CONFIG.indicators[k];
+  /* 2026-12 부터는 캐치콜플러스 유치율이 그 달 기준표에 반드시 들어갑니다. (11월 이하 저장본은 4개 그대로) */
+  skillIndicatorKeysForMonth(key).forEach(function (k) {
+    const base = SKILL_INDICATOR_DEFAULTS[k];
     const body = (src.indicators && typeof src.indicators === 'object' && src.indicators[k]) || {};
     const maxPoints = skillNum(body.maxPoints, base.maxPoints);
     indicators[k] = {
@@ -152,7 +184,7 @@ function skillNormalizeConfig(raw, month) {
   const target = skillNum(src.targetPoints, DEFAULT_SKILL_CONFIG.targetPoints);
   const minPerf = skillNum(src.minPerfCount, DEFAULT_SKILL_CONFIG.minPerfCount);
   return {
-    month: skillMonthKeyOnly(month) || skillMonthKeyOnly(src.month),
+    month: key,
     targetPoints: isFinite(target) && target > 0 ? skillClamp(target, 1, 500) : DEFAULT_SKILL_CONFIG.targetPoints,
     minPerfCount: isFinite(minPerf) ? skillClamp(Math.round(minPerf), 0, 1000) : DEFAULT_SKILL_CONFIG.minPerfCount,
     gradeTable: skillNormalizeGrades(src.gradeTable),
@@ -169,6 +201,11 @@ function skillConfigForMonth(month) {
   const store = (DB && DB.skillCriteria && typeof DB.skillCriteria === 'object') ? DB.skillCriteria : {};
   const saved = store[key];
   if (saved) return { config: skillNormalizeConfig(saved, key), source: 'saved', configMonth: key };
+  /* 2026-12 는 12월 MRA-00-02 기본 기준표(캐치콜플러스 포함)를 따로 누르지 않아도 바로 적용합니다.
+     화면에서 고쳐 저장하면 그 달 저장본이 되고, 2027-01 이후 달은 '전월 기준 가져오기'로 가져갑니다. */
+  if (key === SKILL_FIRST_EXTRA_MONTH) {
+    return { config: skillNormalizeConfig(SKILL_BUILTIN_2026_12, key), source: 'builtin', configMonth: key };
+  }
   return { config: null, source: 'missing', configMonth: '' };
 }
 /* 「전월 실력지표 기준 가져오기」의 원본 — 2026-12 이후 저장본 중 조회 월보다 앞선 최근 것, 없으면 11월 기본 기준표 */
@@ -180,9 +217,13 @@ function skillConfigCopySource(month) {
     .sort().reverse();
   if (months.length) {
     const m = months[0];
-    return { config: skillNormalizeConfig(store[m], m), sourceMonth: m, source: 'saved' };
+    return { config: skillNormalizeConfig(store[m], key), sourceMonth: m, source: 'saved' };
   }
-  return { config: skillNormalizeConfig(DEFAULT_SKILL_CONFIG, SKILL_BUILTIN_THROUGH_MONTH), sourceMonth: SKILL_BUILTIN_THROUGH_MONTH, source: 'builtin' };
+  /* 저장본이 없으면 2026-12 이후 달은 12월 기준표(5개 항목)를, 2026-12 는 11월 표를 바탕으로 채웁니다. */
+  if (key > SKILL_FIRST_EXTRA_MONTH) {
+    return { config: skillNormalizeConfig(SKILL_BUILTIN_2026_12, key), sourceMonth: SKILL_FIRST_EXTRA_MONTH, source: 'builtin' };
+  }
+  return { config: skillNormalizeConfig(DEFAULT_SKILL_CONFIG, key), sourceMonth: SKILL_BUILTIN_THROUGH_MONTH, source: 'builtin' };
 }
 function skillSaveConfig(month, raw, copiedFrom) {
   const key = skillMonthKeyOnly(month);
@@ -195,14 +236,15 @@ function skillSaveConfig(month, raw, copiedFrom) {
   return cfg;
 }
 /* 저장 전 검증 (telnara 와 같은 문구) */
-function skillValidateConfigDraft(raw) {
+function skillValidateConfigDraft(raw, month) {
   const errors = [];
   const src = raw && typeof raw === 'object' ? raw : {};
+  const keys = skillIndicatorKeysForMonth(skillMonthKeyOnly(month) || skillMonthKeyOnly(src.month));
   const target = skillNum(src.targetPoints, NaN);
   if (!isFinite(target) || target <= 0) errors.push('목표 점수는 1P 이상이어야 합니다.');
   const minPerf = skillNum(src.minPerfCount, NaN);
   if (!isFinite(minPerf) || minPerf < 0) errors.push('최소 모수 건수는 0건 이상이어야 합니다.');
-  SKILL_INDICATOR_KEYS.forEach(function (k) {
+  keys.forEach(function (k) {
     const label = SKILL_INDICATOR_LABELS[k];
     const body = (src.indicators && src.indicators[k]) || {};
     const maxPoints = skillNum(body.maxPoints, NaN);
@@ -229,7 +271,7 @@ function skillValidateConfigDraft(raw) {
       seen[pts] = true;
     }
   });
-  SKILL_INDICATOR_KEYS.forEach(function (k) {
+  keys.forEach(function (k) {
     const label = SKILL_INDICATOR_LABELS[k];
     const body = (src.indicators && src.indicators[k]) || {};
     const maxPoints = skillNum(body.maxPoints, NaN);
@@ -343,6 +385,10 @@ function skillEssentialLOn(a) {
   const hay = skillHay(a);
   return hay.indexOf('필수팩L') !== -1 || hay.indexOf('글로벌FREE') !== -1;
 }
+/* 캐치콜플러스 유치 — 부가서비스에 캐치콜플러스가 들어 있으면 유치로 셉니다. */
+function skillCatchCallPlusOn(a) {
+  return skillHay(a).indexOf('캐치콜플러스') !== -1;
+}
 /* 폰케어 초이스·더블 요금제는 365폰케어 지표의 분모·분자에서 모두 빠집니다. */
 function skillPhoneCareExcluded(a) {
   const plan = String((a && a.plan) || '').replace(/\s+/g, '');
@@ -400,9 +446,10 @@ function skillSummary(month, opts) {
   const h = baseRows.length;
   const wirelessPerfCount = rows.filter(function (r) { return r.wireless; }).length;
 
-  const itemRows = { choice110: [], essentialL: [], phoneCare: [], affiliateLife: [] };
+  const itemRows = { choice110: [], essentialL: [], catchCallPlus: [], phoneCare: [], affiliateLife: [] };
   let weightSum = 0;
   let essentialCount = 0;
+  let catchCallCount = 0;
   baseRows.forEach(function (r) {
     const w = skillChoice110Weight(r.a);
     weightSum += w.weight;
@@ -410,6 +457,9 @@ function skillSummary(month, opts) {
     const ess = skillEssentialLOn(r.a);
     if (ess) essentialCount += 1;
     itemRows.essentialL.push({ row: r, ok: ess, reason: ess ? '필수팩L 가입' : '필수팩L 미가입' });
+    const cc = skillCatchCallPlusOn(r.a);
+    if (cc) catchCallCount += 1;
+    itemRows.catchCallPlus.push({ row: r, ok: cc, reason: cc ? '캐치콜플러스 가입' : '캐치콜플러스 미가입' });
     const aff = skillAffiliateInfo(r.a, monthEnd);
     itemRows.affiliateLife.push({ row: r, ok: aff.done, reason: aff.reason, detail: aff.detail || '' });
   });
@@ -426,16 +476,19 @@ function skillSummary(month, opts) {
   const defs = {
     choice110: { den: h, num: weightSum, label: SKILL_INDICATOR_LABELS.choice110, unit: 'weight' },
     essentialL: { den: h, num: essentialCount, label: SKILL_INDICATOR_LABELS.essentialL, unit: 'count' },
+    catchCallPlus: { den: h, num: catchCallCount, label: SKILL_INDICATOR_LABELS.catchCallPlus, unit: 'count' },
     phoneCare: { den: pcRows.length, num: insuranceCount, label: SKILL_INDICATOR_LABELS.phoneCare, unit: 'count' },
     affiliateLife: { den: h, num: cardCount + extraLife, label: SKILL_INDICATOR_LABELS.affiliateLife, unit: 'count' }
   };
 
+  /* 그 달 기준표의 항목 — 2026-11 이하는 4개, 2026-12 부터는 캐치콜플러스를 더한 5개 */
+  const itemKeys = skillIndicatorKeysForMonth(key);
   const items = {};
   let total = 0;
-  SKILL_INDICATOR_KEYS.forEach(function (k) {
+  itemKeys.forEach(function (k) {
     const def = defs[k];
     const rate = def.den > 0 ? skillRound1(def.num / def.den * 100) : 0;
-    const body = config ? config.indicators[k] : { maxPoints: DEFAULT_SKILL_CONFIG.indicators[k].maxPoints, tiers: DEFAULT_SKILL_CONFIG.indicators[k].tiers };
+    const body = config ? (config.indicators[k] || SKILL_INDICATOR_DEFAULTS[k]) : SKILL_INDICATOR_DEFAULTS[k];
     const tier = config ? (body.tiers.find(function (t) { return rate >= t.minRate; }) || null) : null;
     const points = tier ? tier.points : 0;
     if (config) total += points;
@@ -474,6 +527,7 @@ function skillSummary(month, opts) {
     minPerfCount: config ? config.minPerfCount : DEFAULT_SKILL_CONFIG.minPerfCount,
     minPerfMet: config ? h >= config.minPerfCount : false,
     items: items,
+    itemKeys: itemKeys,
     phoneCareExcluded: pcExcluded.length,
     total: Math.round(total * 10) / 10,
     targetPoints: targetPoints,
@@ -505,7 +559,7 @@ function skillSetExtraLife(month, value) {
   App.skillExtra[key] = Math.max(0, Math.round(Number(value) || 0));
 }
 function skillSummaryLine(s) {
-  const base = '모수실적 ' + s.baseCount + '건 (무선실적 ' + s.wirelessPerfCount + '건 · ' + s.minPerfCount + '건 ' + (s.minPerfMet ? '충족' : '미달') + ') · 4개 항목 기준 · ';
+  const base = '모수실적 ' + s.baseCount + '건 (무선실적 ' + s.wirelessPerfCount + '건 · ' + s.minPerfCount + '건 ' + (s.minPerfMet ? '충족' : '미달') + ') · ' + s.itemKeys.length + '개 항목 기준 · ';
   if (!s.config) return base + '<strong class="skill-missing-word">기준 없음</strong>';
   return base + '등급 ' + s.gradeLabel + (s.perBase > 0 ? ' (건당 ' + s.perBase + ')' : '');
 }
@@ -537,7 +591,7 @@ function skillItemHtml(s, key) {
     '</button>';
 }
 function skillGridHtml(s) {
-  return '<div class="skill-grid">' + SKILL_INDICATOR_KEYS.map(function (k) { return skillItemHtml(s, k); }).join('') + '</div>';
+  return '<div class="skill-grid' + (s.itemKeys.length > 4 ? ' is-5' : '') + '">' + s.itemKeys.map(function (k) { return skillItemHtml(s, k); }).join('') + '</div>';
 }
 /* 기준 없음 안내 상자 */
 function skillMissingHtml(month) {
@@ -676,25 +730,34 @@ function skillNextGradeIndex(form) {
 function openSkillCriteria(month, mode, draft) {
   const key = skillMonthKeyOnly(month);
   const resolved = skillConfigForMonth(key);
+  const keys = skillIndicatorKeysForMonth(key);
   const readonly = skillIsBuiltinMonth(key) || mode === 'view';
-  let cfg = draft ? skillNormalizeConfig(draft, key) : null;
-  let sub = '';
   const copySource = skillConfigCopySource(key);
-  /* 저장본을 고치는 경우에는 원래 copiedFrom 을 유지합니다. */
-  const copiedFrom = (resolved.source === 'saved' && !draft)
-    ? String((resolved.config && resolved.config.copiedFrom) || '')
-    : copySource.sourceMonth;
+  let cfg = null;
+  let sub = '';
+  let copiedFrom = '';
   if (readonly) {
     cfg = skillNormalizeConfig(DEFAULT_SKILL_CONFIG, SKILL_BUILTIN_THROUGH_MONTH);
     sub = SKILL_BUILTIN_THROUGH_MONTH + ' 기본 기준표';
-  } else if (resolved.source === 'saved' && !draft) {
+  } else if (draft) {
+    cfg = skillNormalizeConfig(draft, key);
+    sub = key + ' 에서 고진 초안';
+    copiedFrom = copySource.sourceMonth;
+  } else if (resolved.source === 'saved' && resolved.config) {
+    /* 저장본을 고치는 경우에는 원래 copiedFrom 을 유지합니다. */
     cfg = resolved.config;
     sub = key + ' 저장 기준표';
+    copiedFrom = String((resolved.config && resolved.config.copiedFrom) || '');
+  } else if (resolved.config) {
+    /* 2026-12 — 12월 MRA-00-02 기본 기준표(5개 항목)를 그대로 고집니다. */
+    cfg = resolved.config;
+    sub = key + ' 기본 기준표 (MRA-00-02)';
   } else {
-    if (!cfg) cfg = copySource.config;
+    cfg = skillNormalizeConfig(copySource.config, key);
     sub = copySource.source === 'builtin'
       ? copySource.sourceMonth + ' 기본 기준표를 바탕으로 채운 초안'
       : copySource.sourceMonth + ' 기준표를 바탕으로 채운 초안';
+    copiedFrom = copySource.sourceMonth;
   }
   const notice = readonly
     ? '<p class="skill-config-note">2026-11 및 그 이전 달은 기존 11월 기본 기준표로 고정되어 있습니다. 이 기준은 수정할 수 없고, 2026-12 이후 달의 기준표를 만들 때 참고하세요.</p>'
@@ -716,9 +779,9 @@ function openSkillCriteria(month, mode, draft) {
             '</div>' +
           '</div>' +
           '<div class="skill-config-section">' +
-            '<h3>4개 항목 구간별 기준 · 배점</h3>' +
+            '<h3>' + keys.length + '개 항목 구간별 기준 · 배점</h3>' +
             '<p class="skill-config-help">유치율이 기준 % 이상 이면 그 줄의 배점을 받습니다. 기준이 높은 줄부터 먼저 맞춰 봅니다.</p>' +
-            SKILL_INDICATOR_KEYS.map(function (k, i) { return skillIndicatorBlockHtml(k, cfg, readonly, i * 100); }).join('') +
+            keys.map(function (k, i) { return skillIndicatorBlockHtml(k, cfg, readonly, i * 100); }).join('') +
           '</div>' +
           '<div class="skill-config-section">' +
             '<h3>등급 기준 (포인트 합산)</h3>' +
@@ -796,16 +859,18 @@ ACTIONS['skill-grade-remove'] = function (el) {
 /* 모달 입력값 → 기준표 초안 */
 function skillDraftFromForm(form) {
   const fd = new FormData(form);
+  const keys = skillIndicatorKeysForMonth((form && form.dataset && form.dataset.month) || '');
   const out = { targetPoints: fd.get('targetPoints'), minPerfCount: fd.get('minPerfCount'), gradeTable: [], indicators: {} };
   const tiers = {};
   const grades = {};
-  SKILL_INDICATOR_KEYS.forEach(function (k) {
+  keys.forEach(function (k) {
     out.indicators[k] = { maxPoints: fd.get('max_' + k), tiers: [] };
   });
   fd.forEach(function (value, name) {
-    let m = /^tier_(choice110|essentialL|phoneCare|affiliateLife)_(\d+)_(rate|points)$/.exec(String(name));
+    let m = /^tier_([A-Za-z0-9]+)_(\d+)_(rate|points)$/.exec(String(name));
     if (m) {
       const k = m[1];
+      if (!out.indicators[k]) return;
       const idx = m[2];
       if (!tiers[k]) tiers[k] = {};
       if (!tiers[k][idx]) tiers[k][idx] = { minRate: '', points: '' };
@@ -819,8 +884,9 @@ function skillDraftFromForm(form) {
       grades[idx][m[2] === 'points' ? 'minPoints' : 'rewardPerBase'] = value;
     }
   });
-  SKILL_INDICATOR_KEYS.forEach(function (k) {
+  keys.forEach(function (k) {
     const map = tiers[k] || {};
+    if (!out.indicators[k]) return;
     out.indicators[k].tiers = Object.keys(map)
       .sort(function (a, b) { return Number(a) - Number(b); })
       .map(function (i) { return map[i]; })
@@ -836,7 +902,7 @@ function skillDraftFromForm(form) {
 FORMS['skill-criteria-save'] = function (form) {
   const key = form.dataset.month || monthKey(todayISO());
   const draft = skillDraftFromForm(form);
-  const errors = skillValidateConfigDraft(draft);
+  const errors = skillValidateConfigDraft(draft, key);
   const box = form.querySelector('.skill-config-errors');
   if (errors.length) {
     if (box) {
@@ -860,6 +926,10 @@ function skillDetailNoteHtml(s, key) {
   const lines = [];
   if (key === 'choice110') lines.push('계약별 가중치(1.7x / 1.5x / 1.2x / 1.0x)의 합을 모수 건수로 나눠 계산합니다.');
   if (key === 'phoneCare' && s.phoneCareExcluded > 0) lines.push('폰케어 초이스·폰케어 더블 요금제 ' + s.phoneCareExcluded + '건은 이 지표 모수에서 제외됩니다.');
+  if (key === 'catchCallPlus') {
+    lines.push('부가서비스에 캐치콜플러스를 넣은 개통 건을 셉니다. (50%↑ 5P / 55%↑ 10P)');
+    lines.push('지급 조건은 M+4개월 차 유지입니다.');
+  }
   if (key === 'affiliateLife') {
     lines.push('모수실적 ' + it.den + '건 기준 · 계약에서 확인된 제휴카드 ' + it.cardCount + '건' + (it.extraLife > 0 ? ' (+ 상조 추가 ' + it.extraLife + '건(수기))' : ''));
   }

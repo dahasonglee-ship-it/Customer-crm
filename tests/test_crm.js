@@ -1403,24 +1403,42 @@ check('실력지표 제휴카드+상조 — 연결 카드 완료일이 그 달 �
   ok(skillSummary('2026-11').items.affiliateLife.rows[0].ok, '개통 건 체크도 유치');
 });
 
-check('실력지표 기준표 — 11월은 고정, 12월은 없음 → 가져오기/저장', function () {
+check('실력지표 기준표 — 11월은 고정, 12월은 12월 기본표(캐치콜플러스 포함)가 바로 적용된다', function () {
   skillFixture([skillAct({ id: 'f1', date: '2026-12-01' })]);
   eq(skillConfigForMonth('2026-11').source, 'builtin', '11월은 기본 기준표');
+  eq(skillConfigForMonth('2026-11').config.indicators.catchCallPlus, undefined, '11월 표에는 캐치콜플러스가 없다');
   DB.skillCriteria['2026-11'] = { targetPoints: 200 };
   eq(skillConfigForMonth('2026-11').config.targetPoints, 105, '11월 저장본은 무시된다');
   var dec = skillConfigForMonth('2026-12');
-  eq(dec.source, 'missing', '12월은 기준 없음');
-  eq(dec.config, null, '기준 없으면 점수 계산 안 함');
+  eq(dec.source, 'builtin', '12월은 따로 누르지 않아도 기본표가 적용된다');
+  eq(dec.configMonth, '2026-12', '12월 기준표');
+  eq(dec.config.targetPoints, 105, '12월 목표 105P');
+  eq(Object.keys(dec.config.indicators).length, 5, '12월은 5개 항목');
+  eq(dec.config.indicators.catchCallPlus.maxPoints, 10, '캐치콜플러스 항목 10P');
+  eq(dec.config.indicators.catchCallPlus.tiers[0].minRate, 55, '캐치콜플러스 55% 이상');
+  eq(dec.config.indicators.catchCallPlus.tiers[0].points, 10, '캐치콜플러스 55% 10P');
+  eq(dec.config.indicators.catchCallPlus.tiers[1].points, 5, '캐치콜플러스 50% 5P');
   var s = skillSummary('2026-12');
-  eq(s.total, 0, '기준 없으면 점수는 계산하지 않는다');
-  eq(s.gradeLabel, '기준 없음', '기준 없음 표시');
-  eq(s.items.choice110.rate, 100, '유치율은 기준표 없이도 집계');
+  eq(s.itemKeys.length, 5, '12월 카드 항목 5개');
+  eq(s.items.choice110.points, 80, '110K 100% → 80P');
+  eq(s.items.catchCallPlus.points, 0, '캐치콜플러스 미가입 0P');
+  eq(s.total, 80, '합산 80P');
+  eq(s.gradeLabel, '75P↑', '등급 75P↑');
   var src = skillConfigCopySource('2026-12');
   eq(src.sourceMonth, '2026-11', '가져올 원본은 11월 기본 기준표');
   eq(src.source, 'builtin', '기본 기준표');
+  eq(Object.keys(src.config.indicators).length, 5, '가져오는 초안에도 캐치콜플러스가 들어간다');
   skillSaveConfig('2026-12', src.config, src.sourceMonth);
   eq(skillConfigForMonth('2026-12').source, 'saved', '저장하면 그 달 기준표');
   eq(skillConfigForMonth('2026-12').config.copiedFrom, '2026-11', 'copiedFrom 기록');
+  ok(!!skillConfigForMonth('2026-12').config.indicators.catchCallPlus, '저장본에도 캐치콜플러스가 남는다');
+  // 2027-01 은 저장본이 없어 '기준 없음'이고, 전월(12월) 기준표를 그대로 가져올 수 있다.
+  eq(skillConfigForMonth('2027-01').source, 'missing', '2027-01 은 기준 없음');
+  var jan = skillConfigCopySource('2027-01');
+  eq(jan.sourceMonth, '2026-12', '전월 12월 기준표를 가져온다');
+  eq(jan.source, 'saved', '저장된 12월 기준표');
+  eq(jan.config.indicators.catchCallPlus.tiers[0].points, 10, '12월 캐치콜플러스 구간 그대로');
+  eq(Object.keys(jan.config.indicators).length, 5, '2027-01 초안도 5개 항목');
   // 12월 기준을 직접 고치면 그 달 점수에만 쓰인다.
   skillSaveConfig('2026-12', { targetPoints: 60, minPerfCount: 1, gradeTable: [{ minPoints: 30, rewardPerBase: 7 }],
     indicators: { choice110: { maxPoints: 50, tiers: [{ minRate: 50, points: 50 }] } } });
@@ -1463,17 +1481,81 @@ check('실력지표 기준 저장 검증 — 오류 문구와 정규화', functi
   eq(norm.indicators.choice110.tiers.length, 9, '비어 있는 항목은 기본 구간');
 });
 
-check('실력지표 카드 — 2026-11 카드와 2026-12 기준 없음 안내가 그려진다', function () {
+check('실력지표 카드 — 11월은 4개 항목, 12월은 캐치콜플러스까지 5개 항목이 그려진다', function () {
   skillFixture([skillAct({ id: 'g1', plan: '초이스110', listPrice: 1200000 })]);
   var nov = renderDashboard({ month: '2026-11' });
   ok(nov.indexOf('실력지표 관리 (MRA/MWA-00-02 · 2026년 11월)') !== -1, '11월 카드 제목');
   ok(nov.indexOf('모수실적 1건 (무선실적 1건 · 20건 미달)') !== -1, '모수 줄');
-  ok(nov.indexOf('skill-item') !== -1 && nov.indexOf('110K 이상 초이스') !== -1, '4개 항목 카드');
+  ok(nov.indexOf('4개 항목 기준') !== -1, '11월은 4개 항목 기준');
+  ok(nov.indexOf('skill-item') !== -1 && nov.indexOf('110K 이상 초이스') !== -1, '11월 항목 카드');
+  ok(nov.indexOf('캐치콜플러스') === -1, '11월 카드에는 캐치콜플러스가 없다');
   ok(nov.indexOf('data-action="skill-adjust"') !== -1, '11월 기준표가 있으면 세부 조정 버튼이 있다');
   var dec = renderDashboard({ month: '2026-12' });
-  ok(dec.indexOf('이번 달 실력지표 기준이 없습니다') !== -1, '12월 기준 없음 안내');
-  ok(dec.indexOf('전월 실력지표 기준 가져오기') !== -1, '가져오기 버튼');
-  ok(dec.indexOf('새로 입력') !== -1, '새로 입력 버튼');
+  ok(dec.indexOf('실력지표 관리 (MRA/MWA-00-02 · 2026년 12월)') !== -1, '12월 카드 제목');
+  ok(dec.indexOf('5개 항목 기준') !== -1, '12월은 5개 항목 기준');
+  ok(dec.indexOf('캐치콜플러스') !== -1, '12월 카드에 캐치콜플러스 항목');
+  ok(dec.indexOf('data-key="catchCallPlus"') !== -1, '캐치콜플러스 상세 버튼');
+  ok(dec.indexOf('이번 달 실력지표 기준이 없습니다') === -1, '12월은 기본표가 바로 적용된다');
+  ok(dec.indexOf('data-action="skill-adjust"') !== -1, '12월도 세부 조정이 열린다');
+  var later = renderDashboard({ month: '2027-02' });
+  ok(later.indexOf('이번 달 실력지표 기준이 없습니다') !== -1, '저장본이 없는 뒤 달은 기준 없음 안내');
+  ok(later.indexOf('전월 실력지표 기준 가져오기') !== -1, '가져오기 버튼');
+  ok(later.indexOf('캐치콜플러스') !== -1, '기준표가 없어도 캐치콜플러스 유치율은 집계해 보여 준다');
+});
+
+/* ---------------------- 2026-12 신규 지표 · 캐치콜플러스 유치율 ---------------------- */
+check('실력지표 캐치콜플러스 — 개통 등록 부가서비스 칩에 있고 11월 기준표에는 없다', function () {
+  skillFixture([skillAct()]);
+  ok(SKILL_ADDON_OPTIONS.indexOf('캐치콜플러스') !== -1, '빠른 선택 칩 목록에 캐치콜플러스가 있다');
+  var chips = addonChipsHtml({ addons: [] });
+  ok(chips.indexOf('value="캐치콜플러스"') !== -1, '개통 등록 화면에 칩으로 그린다');
+  ok(addonChipsHtml({ addons: ['캐치콜플러스'] }).indexOf('value="캐치콜플러스" data-live="addon-chip" checked') !== -1, '고른 칩은 켜져 보인다');
+  eq(skillCatchCallPlusOn(skillAct({ addons: ['캐치콜플러스'] })), true, '가입 = 유치');
+  eq(skillCatchCallPlusOn(skillAct({ addons: [] })), false, '미가입 = 미유치');
+  eq(skillChoice110Weight(skillAct({ plan: '초이스110', addons: ['캐치콜플러스'] })).weight, 1.0, '110K 가중치는 그대로 1.0');
+  var nov = skillSummary('2026-11');
+  eq(nov.itemKeys.length, 4, '11월 항목은 4개');
+  eq(nov.items.catchCallPlus, undefined, '11월에는 캐치콜플러스 항목이 없다');
+});
+
+check('실력지표 캐치콜플러스 — 12월 유치율 50%↑ 5P / 55%↑ 10P 가 합산에 반영된다', function () {
+  var acts = [
+    skillAct({ id: 'i1', date: '2026-12-02', plan: '베이직30GB', segment: '61K', listPrice: 1200000, addons: ['캐치콜플러스'] }),
+    skillAct({ id: 'i2', date: '2026-12-03', plan: '베이직30GB', segment: '61K', listPrice: 1200000, addons: ['캐치콜플러스'] }),
+    skillAct({ id: 'i3', date: '2026-12-04', plan: '베이직30GB', segment: '61K', listPrice: 1200000, addons: [] }),
+    skillAct({ id: 'i4', date: '2026-12-05', plan: '베이직30GB', segment: '61K', listPrice: 1200000, addons: [] })
+  ];
+  skillFixture(acts);
+  var half = skillSummary('2026-12');
+  eq(half.items.catchCallPlus.den, 4, '모수 4건이 분모');
+  eq(half.items.catchCallPlus.num, 2, '캐치콜플러스 2건이 분자');
+  near(half.items.catchCallPlus.rate, 50, '유치율 50%');
+  eq(half.items.catchCallPlus.points, 5, '50% 구간 5P');
+  eq(half.items.catchCallPlus.rows[0].reason, '캐치콜플러스 가입', '가입 사유');
+  eq(half.items.catchCallPlus.rows[2].reason, '캐치콜플러스 미가입', '미가입 사유');
+  eq(half.total, 5, '합산 5P');
+  acts[2].addons = ['캐치콜플러스'];
+  var more = skillSummary('2026-12');
+  near(more.items.catchCallPlus.rate, 75, '유치율 75%');
+  eq(more.items.catchCallPlus.points, 10, '55% 이상 10P');
+  eq(more.total, 10, '합산 10P');
+  acts[3].addons = ['캐치콜플러스'];
+  var max = skillSummary('2026-12');
+  near(max.items.catchCallPlus.rate, 100, '유치율 100%');
+  eq(max.items.catchCallPlus.points, 10, '항목 배점 10P 를 넘지 않는다');
+});
+
+check('실력지표 캐치콜플러스 — 11월 4개 항목 저장본을 12월에 저장해도 항목이 채워진다', function () {
+  skillFixture([skillAct({ id: 'j1', date: '2026-12-10', plan: '베이직30GB', segment: '61K', listPrice: 1200000, addons: ['캐치콜플러스'] })]);
+  skillSaveConfig('2026-12', skillNormalizeConfig(DEFAULT_SKILL_CONFIG, '2026-11'), '2026-11');
+  var cfg = skillConfigForMonth('2026-12').config;
+  eq(cfg.copiedFrom, '2026-11', '11월에서 가져온 저장본');
+  ok(!!cfg.indicators.catchCallPlus, '저장본에 캐치콜플러스가 채워진다');
+  eq(cfg.indicators.catchCallPlus.tiers.length, 2, '기본 구간 2줄');
+  var s = skillSummary('2026-12');
+  near(s.items.catchCallPlus.rate, 100, '1건 중 1건 100%');
+  eq(s.items.catchCallPlus.points, 10, '10P');
+  ok(skillIndicatorBlockHtml('catchCallPlus', cfg, false, 0).indexOf('name="max_catchCallPlus"') !== -1, '기준 수정 화면에서 고칠 수 있다');
 });
 
 check('실력지표 — 개통 저장 값(구분·부가서비스·보험·제휴카드)이 레코드에 담긴다', function () {
@@ -1481,10 +1563,11 @@ check('실력지표 — 개통 저장 값(구분·부가서비스·보험·제�
   var payload = activationPayloadOf(fakeFD({
     customerId: 'c1', device: '갤럭시 S25 (SM-S931N)', plan: '초이스110', date: '2026-11-20',
     joinType: '기변', supportType: '공시지원금', bizType: '키즈', insurance: '365폰케어',
-    cardDone: '1', cardDoneDate: '2026-11-21', addons: ['필수팩L', '유튜브'], addonsExtra: '스마트기기보험, 유튜브'
+    cardDone: '1', cardDoneDate: '2026-11-21', addons: ['필수팩L', '캐치콜플러스', '유튜브'], addonsExtra: '스마트기기보험, 유튜브'
   }), '무선');
   eq(payload.bizType, '키즈', '구분');
-  eq(payload.addons.join('|'), '필수팩L|유튜브|스마트기기보험', '부가서비스 (중복 제거)');
+  eq(payload.addons.join('|'), '필수팩L|캐치콜플러스|유튜브|스마트기기보험', '부가서비스 (중복 제거)');
+  ok(payload.addons.indexOf('캐치콜플러스') !== -1, '캐치콜플러스 부가서비스가 담긴다');
   eq(payload.insurance, '365폰케어', '보험');
   eq(payload.cardDone, true, '제휴카드 완료');
   eq(payload.cardDoneDate, '2026-11-21', '제휴카드 완료일');

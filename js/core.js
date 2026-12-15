@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 14;
+const APP_VERSION = 15;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];

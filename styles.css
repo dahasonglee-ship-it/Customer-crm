@@ -1893,6 +1893,10 @@ body:not(.shared-mode) .shared-only { display: none; }
 .model-suggest .plan-option strong { flex: 1 1 100%; white-space: normal; }
 .model-suggest .plan-option span { flex: none; }
 .model-suggest .plan-option em { flex: none; margin-left: auto; }
+@media (min-width: 1181px) {
+  /* 2026-12 부터 5개 항목 — 넓은 화면에서 한 줄에 다 보이게 */
+  .skill-grid.is-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
 @media (max-width: 1180px) {
   .skill-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
