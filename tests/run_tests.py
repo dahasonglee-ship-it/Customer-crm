@@ -125,8 +125,8 @@ def html_checks(root: pathlib.Path) -> list:
           'data-role-badge' in html and html.count('data-action="auth-logout"') >= 2,
           "배지·로그아웃 버튼 확인")
     sw = (root / "sw.js").read_text(encoding="utf-8")
-    check("sw.js 캐시 버전이 customer-crm-v21 이다",
-          "customer-crm-v21" in sw, "CACHE_VERSION 확인")
+    check("sw.js 캐시 버전이 customer-crm-v22 이다",
+          "customer-crm-v22" in sw, "CACHE_VERSION 확인")
     check("sw.js 가 Firebase SDK·구글 로그인 요청을 가로채지 않는다",
           "isExternalService" in sw and "gstatic" in sw, "외부 SDK 예외 확인")
     check("sw.js 가 js/skill.js 를 캐시 목록에 넣었다",
@@ -204,9 +204,33 @@ def html_checks(root: pathlib.Path) -> list:
           all(re.match(r"https://www\.gstatic\.com/firebasejs/[\d.]+/firebase-(app|auth)-compat\.js$", s)
               for s in re.findall(r'<script src="(https?://[^"]+)"', html)),
           "외부 스크립트 의존 확인")
-    check("core.js 에 xlsx 생성 함수(xlsxBytes·zipStore)가 있고 앱 버전이 21이다",
+    check("core.js 에 xlsx 생성 함수(xlsxBytes·zipStore)가 있고 앱 버전이 22이다",
           "function xlsxBytes" in corejs and "function zipStore" in corejs and
-          "const APP_VERSION = 21;" in corejs, "core.js 확인")
+          "const APP_VERSION = 22;" in corejs, "core.js 확인")
+
+    # v22 — 다회 개통 고객 강조 · 가족 고객 선택 + 관계 설정
+    customersjs = (root / "js" / "customers.js").read_text(encoding="utf-8")
+    styles = (root / "styles.css").read_text(encoding="utf-8")
+    check("v22 — 고객 검색이 생년월일(YYYY-MM-DD·YYMMDD·MMDD)로도 찾는다",
+          "function birthQueryMatches" in corejs and "function customerMatchRank" in customersjs and
+          "birthQueryMatches(c.birth, s)" in customersjs, "생년월일 검색 확인")
+    check("v22 — 2회 이상 개통 고객을 ★ 재개통 배지·강조 클래스로 표시한다",
+          "function isRepeatCustomer" in customersjs and
+          "★ 재개통 · " in customersjs and "is-repeat-customer" in customersjs and
+          ".profile-card.is-repeat-customer" in styles and ".badge.repeat" in styles,
+          "재개통 강조 확인")
+    check("v22 — 고객 폼이 가족 고객 자동완성(plan-suggest)과 관계 선택칸을 쓴다",
+          "function familyPickerHtml" in corejs and "function familySuggestOptionsHtml" in corejs and
+          "familyPickerHtml({" in customersjs and "familyRelationOptionsHtml" in corejs and
+          "CUSTOMER_RELATIONS" in corejs, "가족 선택 칸 확인")
+    check("v22 — 가족 관계 선택지에 부모·자녀·배우자·형제·친인척이 있다",
+          all(("'" + v + "'") in corejs for v in ["부모", "자녀", "배우자", "형제·자매", "친인척", "기타"]),
+          "관계 선택지 확인")
+    check("v22 — 저장할 때 familyCustomerId·familyRelation·familyName 과 기존 c.family 글자를 함께 남긴다",
+          "function familySaveValues" in customersjs and "familyCustomerId: fam.familyCustomerId" in customersjs and
+          "family: fam.family" in customersjs, "저장 값 확인")
+    check("v22 — 상세 화면에서 연결된 가족 고객으로 이동하는 버튼이 있다",
+          "familyCustomerOf" in corejs and "고객 상세 보기" in customersjs, "가족 상세 이동 확인")
 
     rc = json.loads((root / ".firebaserc").read_text(encoding="utf-8"))
     check(".firebaserc 기본 프로젝트가 daha-telnara-crm 이다",

@@ -941,8 +941,8 @@ function openActivationForm(rec, type, presetCustomerId) {
             '<div class="form-grid three">' +
               '<label class="field"><span>이전 통신사</span><select name="newCustomerPrevCarrier">' + carrierOptionsHtml('', '선택 안 함 (신규 010)') + '</select></label>' +
               '<label class="field"><span>현 통신사</span><select name="newCustomerCurrentCarrier">' + carrierOptionsHtml('', '선택 안 함') + '</select></label>' +
-              '<label class="field"><span>기고객 · 가족 관계</span><input type="text" name="newCustomerFamily" autocomplete="off" placeholder="예) 김민수님 배우자"></label>' +
             '</div>' +
+            familyPickerHtml({ label: '기고객 · 가족 관계', inputName: 'newCustomerFamilyName', idName: 'newCustomerFamilyId', relationName: 'newCustomerFamilyRelation' }) +
             joinTypeChips('newCustomerJoinType', '', { hint: '이 개통 건의 가입유형 기본값으로도 쓰입니다.' }) +
             '<div class="row">' +
               '<button type="button" class="btn primary small" data-action="act-save-customer">고객 저장</button>' +
@@ -1116,6 +1116,7 @@ function openActivationForm(rec, type, presetCustomerId) {
   const form = document.querySelector('#modal form[data-form="ops-save"]');
   if (form) {
     planSuggestBind(form);
+    if (typeof familyPickerBind === 'function') familyPickerBind(form);
     if (typeof usedModelSuggestBind === 'function') usedModelSuggestBind(form);
     // 저장된 정책이 있는 건은 그 값을 그대로 두고, 새 건은 조건이 차면 기본 정책을 자동 적용합니다.
     form.dataset.policyAuto = codes.some(function (c) { return !!c; }) ? 'manual' : '';
@@ -1546,7 +1547,7 @@ ACTIONS['act-save-customer'] = function (el) {
   const box = form.querySelector('#act-new-customer');
   if (!box) return;
   const valOf = function (n) {
-    const input = box.querySelector('input[name="' + n + '"]');
+    const input = box.querySelector('input[name="' + n + '"], select[name="' + n + '"], textarea[name="' + n + '"]');
     return input ? String(input.value || '').trim() : '';
   };
   const name = valOf('newCustomerName');
@@ -1559,7 +1560,9 @@ ACTIONS['act-save-customer'] = function (el) {
     prevCarrier: valOf('newCustomerPrevCarrier'),
     currentCarrier: valOf('newCustomerCurrentCarrier'),
     joinType: valOf('newCustomerJoinType'),
-    family: valOf('newCustomerFamily')
+    familyName: valOf('newCustomerFamilyName'),
+    familyRelation: valOf('newCustomerFamilyRelation'),
+    familyCustomerId: valOf('newCustomerFamilyId')
   });
   if (!rec) return;
   const sel = form.querySelector('select[name="customerId"]');
@@ -1571,10 +1574,11 @@ ACTIONS['act-save-customer'] = function (el) {
     actRefresh(form, false);
   }
   box.hidden = true;
-  ['newCustomerName', 'newCustomerPhone', 'newCustomerBirth', 'newCustomerPrevCarrier', 'newCustomerCurrentCarrier', 'newCustomerFamily', 'newCustomerJoinType'].forEach(function (n) {
+  ['newCustomerName', 'newCustomerPhone', 'newCustomerBirth', 'newCustomerPrevCarrier', 'newCustomerCurrentCarrier', 'newCustomerJoinType'].forEach(function (n) {
     const input = box.querySelector('input[name="' + n + '"]');
     if (input) input.value = '';
   });
+  familyPickerReset(box);
   persist(true);
   toast(rec.name + ' 고객을 등록하고 이 개통 건의 고객으로 선택했습니다.', 'ok');
 };

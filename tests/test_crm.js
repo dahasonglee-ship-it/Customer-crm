@@ -995,7 +995,9 @@ check('고객 목록 상태 옆에 누적 개통 횟수가 N회로 표시된다'
 check('기고객·가족관계 칸이 등록·수정·상세·빠른 조회에 보인다', function () {
   DB = seedData();
   var form = withModalHost(function () { openCustomerForm('c1'); });
-  ok(form.indexOf('name="family"') !== -1, '입력칸');
+  ok(form.indexOf('name="familyName"') !== -1, '가족 고객 선택 입력칸');
+  ok(form.indexOf('name="familyCustomerId"') !== -1, '연결된 가족 고객 값');
+  ok(form.indexOf('name="familyRelation"') !== -1, '가족 관계 선택칸');
   ok(form.indexOf('이서연 고객 배우자') !== -1, '저장값');
   var detail = withModalHost(function () { openCustomerDetail('c1'); });
   ok(detail.indexOf('기고객 · 가족 관계') !== -1, '상세 제목');
@@ -3366,4 +3368,162 @@ check('v21 — (준비) 파이썬이 열어 볼 엑셀 파일을 만든다', fun
     sheets: xlsxTables().map(function (s) { return { name: s.name, cols: s.header.length, rows: s.rows.length }; })
   });
   ok(hx.length > 2000, 'hex 길이');
+});
+
+/* ==========================================================================
+   v22 — 생년월일 검색 · 다회 개통(재개통) 고객 강조 · 가족 고객 선택 + 관계
+   ========================================================================== */
+check('v22 — 생년월일로 고객을 찾는다 (1982-07-08 · 19820708 · 820708 · 0708)', function () {
+  DB = seedData();
+  var c1 = customerById('c1');            // 1982-07-08
+  ['1982-07-08', '1982.07.08', '1982/07/08', '19820708', '820708', '0708'].forEach(function (q) {
+    ok(matchesQuery(c1, q), q + ' 로 찾아야 합니다');
+  });
+  ok(!matchesQuery(c1, '0108'), '0108 은 이 고객의 생년월일이 아닙니다');
+  ok(!matchesQuery(c1, '8207'), '다섯 자리는 생년월일 검색이 아닙니다');
+  ok(matchesQuery(c1, '6789'), '번호 뒷자리 검색은 그대로 됩니다');
+  ok(matchesQuery(c1, '김민'), '이름 검색은 그대로 됩니다');
+});
+
+check('v22 — 생년월일 검색이 빠른 조회·목록 검색 양쪽에서 같은 결과를 준다', function () {
+  DB = seedData();
+  App.customerFilter = '전체'; App.customerView = '전체'; App.customerMonth = null;
+  ['1982-07-08', '820708', '0708'].forEach(function (q) {
+    App.customerListQuery = q;
+    var ids = filteredCustomers().map(function (c) { return c.id; });
+    eq(ids.length, 1, q + ' 목록 결과 수');
+    eq(ids[0], 'c1', q + ' 목록 첫 고객');
+  });
+  App.customerListQuery = '950121';       // 1995-01-21 이서연
+  eq(filteredCustomers().map(function (c) { return c.id; }).join(','), 'c2');
+  // 이름·번호가 맞은 고객이 생년월일만 걸린 고객보다 앞에 옵니다.
+  App.customerListQuery = '1982';
+  eq(filteredCustomers().length, 0, '1982 는 생년월일 검색 범위가 아닙니다');
+  App.customerListQuery = '';
+  ok(filteredCustomers().length >= 6, '검색어가 없으면 전체');
+});
+
+check('v22 — 2회 이상 개통 고객을 카드·목록·상세에서 ★ 재개통으로 강조한다', function () {
+  DB = seedData();
+  var rep = customerById('c4');           // 유선 1 + 무선 1 = 2회
+  eq(customerActivationCount('c4'), 2, '최영희 개통 횟수');
+  ok(isRepeatCustomer(rep), '2회 이상은 재개통 고객');
+  var card = profileCard(rep);
+  ok(card.indexOf('profile-card is-repeat-customer') !== -1, '카드 강조 클래스');
+  ok(card.indexOf('★ 재개통 · 2회') !== -1, '카드 배지');
+  var once = customerById('c1');          // 1회
+  ok(!isRepeatCustomer(once), '1회는 재개통 고객이 아님');
+  ok(profileCard(once).indexOf('개통 1회') !== -1, '1회는 차분한 배지');
+  eq(profileCard(once).indexOf('is-repeat-customer'), -1, '1회 카드에는 강조 없음');
+  ok(customerDetailHtml(rep).indexOf('★ 재개통 · 2회') !== -1, '상세 헤더 배지');
+  ok(customerDetailHtml(rep).indexOf('profile-summary is-repeat-customer') !== -1, '상세 헤더 강조');
+  App.customerFilter = '전체'; App.customerView = '전체'; App.customerMonth = null; App.customerListQuery = '';
+  var rows = customerRows();
+  ok(rows.indexOf('<tr class="is-repeat-customer">') !== -1, '목록 행 강조');
+  ok(rows.indexOf('★ 재개통 · 2회') !== -1, '목록 행 배지');
+  ok(rows.indexOf('개통 1회') !== -1, '1회 고객은 차분한 배지');
+  // 개통이 하나도 없으면 0회
+  var zero = { id: 'c_zero', name: '개통없음', phone: '010-0000-1111', status: '정상', tags: [] };
+  DB.customers.push(zero);
+  ok(actCountBadgeHtml(zero).indexOf('개통 0회') !== -1, '0회 배지');
+});
+
+check('v22 — 가족 고객 자동완성은 본인을 빼고 이름·번호·생년월일·개통횟수를 보여 준다', function () {
+  DB = seedData();
+  var html = familySuggestOptionsHtml('이서', 'c1');
+  ok(html.indexOf('data-id="c2"') !== -1, '이서연이 나와야 합니다');
+  eq(html.indexOf('data-id="c1"'), -1, '수정 중인 본인은 빠집니다');
+  ok(html.indexOf('010-8877-1234') !== -1, '연락처 표시');
+  ok(html.indexOf('1995.01.21') !== -1, '생년월일 표시');
+  ok(html.indexOf('2회') !== -1, '개통 횟수 표시');
+  ok(html.indexOf('family-option repeat') !== -1, '재개통 고객은 목록에서도 강조');
+  ok(familySuggestOptionsHtml('8877', 'c1').indexOf('data-id="c2"') !== -1, '번호로도 찾기');
+  ok(familySuggestOptionsHtml('950121', 'c1').indexOf('data-id="c2"') !== -1, '생년월일로도 찾기');
+  ok(familySuggestOptionsHtml('없는사람', 'c1').indexOf('맞는 기존 고객이 없습니다') !== -1, '없을 때 안내');
+  // 입력이 비면 전체 목록(개통 많은 순) — 목록 항목은 누를 수 있는 버튼입니다.
+  var all = familySuggestOptionsHtml('', 'c1');
+  ok(all.indexOf('data-action="family-pick"') !== -1, '누르면 선택되는 버튼');
+  ok(all.indexOf('data-id="c1"') === -1, '본인 제외');
+});
+
+check('v22 — 가족 고객을 고르고 관계를 정하면 연결 값과 기존 c.family 가 함께 저장된다', function () {
+  DB = seedData();
+  var vals = familySaveValues({ familyName: '김민수', familyRelation: '부모', familyCustomerId: 'c1' });
+  eq(vals.familyCustomerId, 'c1', '연결된 고객 ID');
+  eq(vals.familyName, '김민수', '가족 이름');
+  eq(vals.familyRelation, '부모', '관계');
+  eq(vals.family, '김민수 (부모)', '기존 한 칸 문자열');
+  // 관계를 비우면 이름만 남습니다.
+  eq(familySaveValues({ familyName: '김민수', familyRelation: '', familyCustomerId: 'c1' }).family, '김민수');
+  // 이름을 직접 적고 연결하지 않으면 그대로 저장됩니다.
+  var plain = familySaveValues({ familyName: '미등록 가족', familyRelation: '자녀', familyCustomerId: '' });
+  eq(plain.familyCustomerId, '');
+  eq(plain.family, '미등록 가족 (자녀)');
+  // 고객 등록 함수도 같은 값으로 저장합니다.
+  var rec = createCustomerRecord({ name: '최하늘', phone: '010-1212-3434', familyName: '김민수', familyRelation: '부모', familyCustomerId: 'c1' });
+  eq(rec.familyCustomerId, 'c1');
+  eq(rec.familyRelation, '부모');
+  eq(rec.familyName, '김민수');
+  eq(rec.family, '김민수 (부모)');
+  ok(customerById(rec.id), '고객이 저장되었습니다');
+  // 연결하지 않은 가족은 이름만
+  var rec2 = createCustomerRecord({ name: '홍길동', phone: '010-9999-0000', familyName: '미등록 가족' });
+  eq(rec2.familyCustomerId, '');
+  eq(rec2.family, '미등록 가족');
+});
+
+check('v22 — 가족 관계 선택칸에 부모·자녀·배우자 등이 있고, 예전에 적은 관계도 보인다', function () {
+  DB = seedData();
+  var opts = familyRelationOptionsHtml('');
+  ['선택 안 함', '부모', '자녀', '배우자', '형제·자매', '친인척', '기타'].forEach(function (label) {
+    ok(opts.indexOf('>' + label + '</option>') !== -1, label + ' 선택지');
+  });
+  ok(familyRelationOptionsHtml('자녀').indexOf('<option value="자녀" selected>자녀</option>') !== -1, '저장된 관계 선택');
+  ok(familyRelationOptionsHtml('사돈').indexOf('<option value="사돈" selected>사돈</option>') !== -1, '예전 직접 입력 관계 유지');
+});
+
+check('v22 — 예전 c.family 문자열만 있는 고객도 수정 창에 그대로 보이고, 고치지 않으면 그대로 남는다', function () {
+  DB = seedData();
+  var c1 = customerById('c1');            // family: '이서연 고객 배우자' 만 있음
+  var values = customerFamilyValues(c1);
+  eq(values.name, '이서연 고객 배우자', '예전 글자 그대로');
+  eq(values.customerId, '', '연결된 고객 없음');
+  eq(values.relation, '');
+  var html = customerFormHtml('c1');
+  ok(html.indexOf('value="이서연 고객 배우자"') !== -1, '수정 창에 값 표시');
+  ok(html.indexOf('data-family-pick') !== -1 || html.indexOf('data-family-picker') !== -1, '가족 선택 칸');
+  ok(html.indexOf('data-family-suggest') !== -1, '자동완성 목록 자리');
+  var vals = familySaveValues({ familyName: values.name, familyRelation: '', familyCustomerId: '' });
+  eq(vals.family, '이서연 고객 배우자', '손대지 않으면 그대로');
+  // 신규 등록 창에도 빈 가족 선택 칸 + 관계 칸이 있습니다.
+  var blank = customerFormHtml(null, '새고객');
+  ok(blank.indexOf('name="familyName"') !== -1 && blank.indexOf('name="familyRelation"') !== -1, '신규 등록 칸');
+});
+
+check('v22 — 상세 화면에서 연결된 가족 고객의 상세로 바로 이동할 수 있다', function () {
+  DB = seedData();
+  var c1 = customerById('c1');
+  c1.familyCustomerId = 'c2';
+  c1.familyRelation = '배우자';
+  c1.familyName = '이서연';
+  c1.family = '이서연 (배우자)';
+  var html = customerDetailHtml(c1);
+  ok(html.indexOf('data-action="customer-detail" data-id="c2"') !== -1, '가족 고객 상세 버튼');
+  ok(html.indexOf('이서연 (배우자)') !== -1, '관계까지 표시');
+  ok(html.indexOf('기존 고객 연결됨') !== -1, '연결 표시');
+  // 연결된 고객이 지워졌으면 예전 글자만 남고 오류가 없습니다.
+  c1.familyCustomerId = 'c_없음';
+  var gone = customerDetailHtml(c1);
+  ok(gone.indexOf('c_없음') === -1, '없는 고객 ID 를 그대로 노출하지 않음');
+  ok(gone.indexOf('이서연 (배우자)') !== -1, '글자는 유지');
+});
+
+check('v22 — 개통 창 안 신규 고객 등록에도 가족 고객 선택 + 관계 칸이 있다', function () {
+  DB = seedData();
+  var html = withModalHost(function () { openActivationForm(null, '무선'); });
+  ok(html.indexOf('newCustomerFamilyName') !== -1, '가족 고객 입력칸');
+  ok(html.indexOf('newCustomerFamilyId') !== -1, '연결 값');
+  ok(html.indexOf('newCustomerFamilyRelation') !== -1, '관계 선택칸');
+  ok(html.indexOf('data-family-suggest') !== -1, '자동완성 목록');
+  ok(html.indexOf('newCustomerFamily"') === -1, '예전 한 칸짜리 입력은 사라짐');
 });

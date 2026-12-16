@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -2043,6 +2043,220 @@ function customerOptions(selectedId, opts) {
   });
   return html;
 }
+
+/* ==========================================================================
+   v22 — 생년월일 검색 · 다회 개통(재개통) 고객 강조 · 가족 고객 연결
+   ========================================================================== */
+/* 자주 쓰는 가족 관계 — 고객 등록/수정의 ‘관계’ 칸 */
+const CUSTOMER_RELATIONS = ['부모', '자녀', '배우자', '형제·자매', '친인척', '기타'];
+
+/* 예전 한 칸(c.family) 호환 — 사람이 읽기 좋은 ‘이름 (관계)’ 문자열을 만듭니다. */
+function customerFamilyText(name, relation) {
+  const n = String(name == null ? '' : name).trim();
+  const r = String(relation == null ? '' : relation).trim();
+  if (!n) return '';
+  return r ? n + ' (' + r + ')' : n;
+}
+/* 연결된 가족 고객 — 지워졌거나 없으면 null */
+function familyCustomerOf(c) {
+  const id = c && c.familyCustomerId ? String(c.familyCustomerId) : '';
+  return id ? customerById(id) : null;
+}
+/* 생년월일 검색 — YYYY-MM-DD · YYYYMMDD · YYMMDD · MMDD */
+function customerBirthDigits(birth) {
+  const d = digits(birth);
+  if (d.length === 8) return d;
+  if (d.length === 6) return '19' + d;   // 820708 처럼 두 자리 연도로 적힌 자료도 8자리로 맞춥니다.
+  return '';
+}
+function birthQueryMatches(birth, query) {
+  const b = customerBirthDigits(birth);
+  if (!b) return false;
+  const raw = String(query == null ? '' : query).trim();
+  if (!raw || /[^0-9\-./\s]/.test(raw)) return false;   // 숫자·구분자만 (이름 검색과 겹치지 않게)
+  const q = digits(raw);
+  if (!q) return false;
+  if (q.length === 8) return b === q;          // 1982-07-08 · 19820708
+  if (q.length === 6) return b.slice(2) === q; // 820708 (YYMMDD)
+  if (q.length === 4) return b.slice(4) === q; // 0708 (MMDD)
+  return false;
+}
+
+/* 가족 고객 자동완성 — 이름·번호·생년월일로 기존 고객을 찾습니다. (본인 제외) */
+function familySuggestCandidates(query, excludeId) {
+  const q = String(query == null ? '' : query).trim();
+  const dq = digits(q);
+  const list = (DB.customers || []).filter(function (c) {
+    if (!c || c.id === excludeId) return false;
+    if (!q) return true;
+    if (String(c.name || '').indexOf(q) !== -1) return true;
+    if (dq && digits(c.phone).indexOf(dq) !== -1) return true;
+    return birthQueryMatches(c.birth, q);
+  });
+  list.sort(function (a, b) {
+    const d = customerActivationCount(b.id) - customerActivationCount(a.id);
+    if (d) return d;
+    return String(a.name || '').localeCompare(String(b.name || ''), 'ko');
+  });
+  return list;
+}
+function familyRelationOptionsHtml(selected) {
+  const cur = String(selected == null ? '' : selected).trim();
+  const list = [''].concat(CUSTOMER_RELATIONS);
+  if (cur && list.indexOf(cur) === -1) list.push(cur);   // 예전에 직접 적어 둔 관계도 그대로 보여 줍니다.
+  return list.map(function (r) {
+    return '<option value="' + esc(r) + '"' + (r === cur ? ' selected' : '') + '>' + (r ? esc(r) : '선택 안 함') + '</option>';
+  }).join('');
+}
+function familySuggestOptionsHtml(query, excludeId) {
+  const list = familySuggestCandidates(query, excludeId);
+  if (!list.length) {
+    return '<div class="plan-suggest-empty">‘' + esc(query) + '’에 맞는 기존 고객이 없습니다. 이름만 적어 두어도 저장됩니다.</div>';
+  }
+  const shown = list.slice(0, 12);
+  return shown.map(function (c) {
+    const n = customerActivationCount(c.id);
+    return '<button type="button" class="family-option' + (n >= 2 ? ' repeat' : '') + '" data-action="family-pick" data-id="' + esc(c.id) + '">' +
+      '<strong>' + esc(c.name) + '</strong>' +
+      '<span>' + esc(formatPhone(c.phone)) + '</span>' +
+      (c.birth ? '<em>' + esc(fmtDate(c.birth)) + '</em>' : '') +
+      '<i>' + n + '회</i></button>';
+  }).join('') +
+    (list.length > shown.length ? '<div class="plan-suggest-more">외 ' + (list.length - shown.length) + '명 · 검색어를 더 넣어 좁혀 보세요</div>' : '');
+}
+function familyLinkHtml(linked, typedName) {
+  if (linked) {
+    return '<span class="family-linked">✓ 기존 고객 연결됨 · ' + esc(linked.name) + ' · ' + esc(formatPhone(linked.phone)) +
+      (linked.birth ? ' · ' + esc(fmtDate(linked.birth)) : '') + ' · 개통 ' + customerActivationCount(linked.id) + '회</span>' +
+      '<button type="button" class="btn ghost small" data-action="family-unlink">연결 해제</button>';
+  }
+  if (String(typedName == null ? '' : typedName).trim()) {
+    return '<span class="family-unlinked">직접 입력 · 기존 고객과 연결하지 않고 이름만 저장합니다</span>';
+  }
+  return '<span class="muted-text">기존 고객과 연결하지 않고 이름만 저장해도 됩니다.</span>';
+}
+/* 가족 고객 선택 + 관계 — 고객 등록/수정 창과 개통 창 안 신규 고객 등록이 같은 모양을 씁니다. */
+function familyPickerHtml(opts) {
+  opts = opts || {};
+  const inputName = opts.inputName || 'familyName';
+  const idName = opts.idName || 'familyCustomerId';
+  const relName = opts.relationName || 'familyRelation';
+  const linked = opts.customerId ? customerById(opts.customerId) : null;
+  const name = linked ? linked.name : String(opts.name == null ? '' : opts.name);
+  return '<div class="field full" data-family-picker' +
+      ' data-name-input="' + esc(inputName) + '" data-id-input="' + esc(idName) + '" data-rel-input="' + esc(relName) + '"' +
+      ' data-self-id="' + esc(opts.selfId || '') + '">' +
+      '<span>' + esc(opts.label || '기고객 · 가족 관계') + '</span>' +
+      '<div class="family-grid">' +
+        '<div class="family-pick">' +
+          '<input type="text" class="family-input" name="' + esc(inputName) + '" autocomplete="off" value="' + esc(name) + '"' +
+            ' placeholder="이름 · 번호 · 생년월일로 기존 고객 찾기" aria-label="가족 고객 선택">' +
+          '<input type="hidden" name="' + esc(idName) + '" value="' + esc(linked ? linked.id : '') + '">' +
+        '</div>' +
+        '<label class="family-relation"><span>관계</span><select name="' + esc(relName) + '" aria-label="가족 관계">' +
+          familyRelationOptionsHtml(opts.relation) + '</select></label>' +
+      '</div>' +
+      '<div class="plan-suggest family-suggest" data-family-suggest hidden></div>' +
+      '<div class="family-link" data-family-link>' + familyLinkHtml(linked, name) + '</div>' +
+      '<span class="hint">이름을 치면 기존 고객이 쭉 뜨고, 고르면 그 고객과 정확히 연결됩니다. 목록에 없으면 이름만 적어 두어도 됩니다.</span>' +
+    '</div>';
+}
+
+/* --- 가족 선택 칸 동작 (입력·선택·해제) --- */
+function familyPickerOf(root) {
+  if (!root) return null;
+  if (root.getAttribute && root.getAttribute('data-family-picker') != null) return root;
+  return root.querySelector ? root.querySelector('[data-family-picker]') : null;
+}
+function familyPickerFields(box) {
+  return {
+    name: (box && box.getAttribute('data-name-input')) || 'familyName',
+    id: (box && box.getAttribute('data-id-input')) || 'familyCustomerId',
+    rel: (box && box.getAttribute('data-rel-input')) || 'familyRelation'
+  };
+}
+function familyLinkRender(root) {
+  const box = familyPickerOf(root);
+  if (!box) return;
+  const f = familyPickerFields(box);
+  const link = box.querySelector('[data-family-link]');
+  const inp = box.querySelector('[name="' + f.name + '"]');
+  const hid = box.querySelector('[name="' + f.id + '"]');
+  if (!link) return;
+  const linked = hid && hid.value ? customerById(hid.value) : null;
+  link.innerHTML = familyLinkHtml(linked, inp ? inp.value : '');
+}
+function familySuggestRender(root) {
+  const box = familyPickerOf(root);
+  if (!box) return;
+  const f = familyPickerFields(box);
+  const inp = box.querySelector('[name="' + f.name + '"]');
+  const sug = box.querySelector('[data-family-suggest]');
+  if (!inp || !sug) return;
+  sug.innerHTML = familySuggestOptionsHtml(inp.value, box.getAttribute('data-self-id') || '');
+  sug.hidden = false;
+}
+function familyApplyPick(root, id) {
+  const box = familyPickerOf(root);
+  const c = customerById(id);
+  if (!box || !c) return;
+  const f = familyPickerFields(box);
+  const inp = box.querySelector('[name="' + f.name + '"]');
+  const hid = box.querySelector('[name="' + f.id + '"]');
+  const sug = box.querySelector('[data-family-suggest]');
+  if (inp) inp.value = c.name;
+  if (hid) hid.value = c.id;
+  if (sug) sug.hidden = true;
+  familyLinkRender(root);
+}
+function familyPickerReset(root) {
+  const box = familyPickerOf(root);
+  if (!box) return;
+  const f = familyPickerFields(box);
+  ['[name="' + f.name + '"]', '[name="' + f.id + '"]', '[name="' + f.rel + '"]'].forEach(function (sel) {
+    const el = box.querySelector(sel);
+    if (el) el.value = '';
+  });
+  const sug = box.querySelector('[data-family-suggest]');
+  if (sug) { sug.innerHTML = ''; sug.hidden = true; }
+  familyLinkRender(root);
+}
+function familyPickerBind(root) {
+  const box = familyPickerOf(root);
+  if (!box || box.dataset.bound === '1') return;
+  const f = familyPickerFields(box);
+  const inp = box.querySelector('[name="' + f.name + '"]');
+  const hid = box.querySelector('[name="' + f.id + '"]');
+  const sug = box.querySelector('[data-family-suggest]');
+  if (!inp || !sug) return;
+  box.dataset.bound = '1';
+  // 목록 항목은 mousedown 순간에 바로 선택합니다. (입력칸 blur 로 목록이 닫혀도 선택이 빠지지 않음)
+  sug.addEventListener('mousedown', function (e) {
+    e.preventDefault();
+    const opt = e.target.closest ? e.target.closest('.family-option') : null;
+    if (opt && opt.dataset.id) familyApplyPick(root, opt.dataset.id);
+  });
+  inp.addEventListener('focus', function () { familySuggestRender(root); });
+  inp.addEventListener('input', function () {
+    const linked = hid && hid.value ? customerById(hid.value) : null;
+    if (hid && hid.value && (!linked || linked.name !== inp.value.trim())) hid.value = '';
+    familySuggestRender(root);
+    familyLinkRender(root);
+  });
+  inp.addEventListener('keydown', function (e) { if (e.key === 'Escape') sug.hidden = true; });
+  inp.addEventListener('blur', function () { setTimeout(function () { sug.hidden = true; }, 200); });
+}
+ACTIONS['family-pick'] = function (el) {
+  familyApplyPick(el.closest('form') || el.closest('[data-family-picker]'), el.dataset.id);
+};
+ACTIONS['family-unlink'] = function (el) {
+  const root = el.closest('form') || el.closest('[data-family-picker]');
+  const box = familyPickerOf(root);
+  if (!box) return;
+  const hid = box.querySelector('[name="' + familyPickerFields(box).id + '"]');
+  if (hid) hid.value = '';
+  familyLinkRender(root);
+};
 
 function lastActivation(customerId) {
   const list = DB.activations.filter(function (a) { return a.customerId === customerId; });
