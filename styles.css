@@ -2329,3 +2329,16 @@ body.role-staff [data-admin-only] { display: none !important; }
   .pb-total { grid-template-columns: 1fr; }
   .pb-total b { font-size: 22px; }
 }
+
+/* 단가표에서 용량별로 금액이 다른 행 (MRA-02 · MBA-06) */
+.unit-cap {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-line);
+  color: var(--brand-700);
+  font-size: 10.5px;
+  font-weight: 800;
+}

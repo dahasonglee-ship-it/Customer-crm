@@ -218,6 +218,7 @@ function unitTableHtml() {
     const hint = unitMatchHintHtml(r);
     return '<tr' + (r.disabled ? ' class="row-done"' : (memo ? ' class="row-warn"' : '')) + '>' +
       '<td data-label="모델명"><input class="in-cell" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="model" value="' + esc(r.model || '') + '" placeholder="예) SM-S942N" aria-label="모델명">' +
+        (r.capacity ? '<div class="unit-cap">용량 ' + esc(r.capacity) + '</div>' : '') +
         (hint ? '<div class="unit-match-hint">' + hint + '</div>' : '') + '</td>' +
       '<td data-label="펫네임"><input class="in-cell" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="petname" value="' + esc(r.petname || '') + '" placeholder="예) 갤럭시 S26" aria-label="펫네임"></td>' +
       '<td data-label="010"><input class="in-cell num" data-change="pol-unit" data-id="' + esc(r.id) + '" data-field="p010" value="' + esc(r.p010 === 0 || r.p010 ? r.p010 : '') + '" inputmode="numeric" aria-label="010 단가"></td>' +
