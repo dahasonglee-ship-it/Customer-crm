@@ -764,11 +764,16 @@ function renderData() {
             (isAdmin() ? '<button class="btn" data-action="restore-json">JSON 불러오기</button>' : '') +
             '<button class="btn" data-action="backup-csv">고객 목록 CSV</button>' +
             '<button class="btn primary" data-action="backup-excel">엑셀 내보내기(.xlsx)</button>' +
+            (typeof preUpgradeBackupText === 'function' && preUpgradeBackupText()
+              ? '<button class="btn" data-action="backup-pre-upgrade">v23 이전(v22) 자료 내려받기</button>' : '') +
           '</div>' +
           '<div class="divider"></div>' +
           '<p class="muted-text">• <b>엑셀 내보내기(.xlsx)</b>는 지금 화면의 자료를 <b>표별 시트 11개</b>(고객·개통·변경대납·악세사리·제휴중고폰·상담이력·방문예약·달력일정·정책·정책단가·모델마스터)로 나눠 담습니다. 엑셀·한셀·구글 스프레드시트에서 바로 열리고, 전화번호는 0이 그대로 남습니다. 자료는 읽기만 하고 바뀌지 않습니다.</p>' +
           '<p class="muted-text">• JSON은 모든 자료(고객·개통·대납·악세사리·상담·예약·일정)를 담습니다. 기기를 바꾸거나 다른 브라우저로 옮길 때(복원용) 사용하세요.</p>' +
           '<p class="muted-text">• CSV는 엑셀에서 열 수 있도록 UTF-8 BOM으로 저장됩니다. 고객 목록만 포함됩니다.</p>' +
+          (typeof preUpgradeBackupText === 'function' && preUpgradeBackupText()
+            ? '<p class="muted-text">• <b>v23 이전(v22) 자료 내려받기</b>는 v23 으로 올리기 전 이 기기의 자료를 그대로 담은 파일입니다. 새 화면이 마음에 들지 않아 그전 버전으로 돌아갈 때 쓰세요. (앱은 이 파일을 자동으로 쓰지 않습니다)</p>'
+            : '') +
         '</div>' +
       '</section>' +
 
@@ -818,6 +823,12 @@ function renderData() {
 ACTIONS['backup-json'] = function () {
   exportJSON();
   toast('JSON 백업 파일을 내려받았습니다.', 'ok');
+};
+ACTIONS['backup-pre-upgrade'] = function () {
+  const raw = typeof preUpgradeBackupText === 'function' ? preUpgradeBackupText() : '';
+  if (!raw) { toast('남겨 둔 v22 자료가 없습니다.', 'error'); return; }
+  downloadBlob(new Blob([raw], { type: 'application/json' }), 'customer-crm-v22-backup-' + todayISO() + '.json');
+  toast('v23 으로 올리기 전(v22) 자료를 내려받았습니다.', 'ok');
 };
 ACTIONS['backup-csv'] = function () {
   if (!DB.customers.length) { toast('내보낼 고객이 없습니다.', 'error'); return; }

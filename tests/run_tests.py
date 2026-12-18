@@ -16,7 +16,7 @@ except ImportError:
     sys.exit(2)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FILES = ["js/auth.js", "js/core.js", "js/points.js", "js/ops.js", "js/policies.js", "js/customers.js", "js/calendar.js", "js/consult.js", "js/dashboard.js", "js/skill.js", "js/data.js"]
+FILES = ["js/auth.js", "js/core.js", "js/points.js", "js/dec-policy.js", "js/ops.js", "js/policies.js", "js/pricebook.js", "js/customers.js", "js/calendar.js", "js/consult.js", "js/dashboard.js", "js/skill.js", "js/data.js"]
 
 PRELUDE = r"""
 var window = { confirm: function () { return true; } };
@@ -125,14 +125,38 @@ def html_checks(root: pathlib.Path) -> list:
           'data-role-badge' in html and html.count('data-action="auth-logout"') >= 2,
           "배지·로그아웃 버튼 확인")
     sw = (root / "sw.js").read_text(encoding="utf-8")
-    check("sw.js 캐시 버전이 customer-crm-v22 이다",
-          "customer-crm-v22" in sw, "CACHE_VERSION 확인")
+    check("sw.js 캐시 버전이 customer-crm-v23 이다",
+          "customer-crm-v23" in sw, "CACHE_VERSION 확인")
     check("sw.js 가 Firebase SDK·구글 로그인 요청을 가로채지 않는다",
           "isExternalService" in sw and "gstatic" in sw, "외부 SDK 예외 확인")
     check("sw.js 가 js/skill.js 를 캐시 목록에 넣었다",
           "./js/skill.js" in sw, "APP_SHELL 확인")
     check("sw.js 가 js/auth.js 를 캐시 목록에 넣었다",
           "./js/auth.js" in sw, "APP_SHELL 확인")
+    styles = (root / "styles.css").read_text(encoding="utf-8")
+    # v23 — 단가표 메뉴 · 12월 정책 모듈 · 확인 팝업
+    check("사이드바·하단 메뉴에 단가표(#/pricebook)가 있다",
+          ("pricebook", "단가표") in side and ("pricebook", "단가표") in bot,
+          "사이드바: " + str(side_labels) + " / 하단: " + str(bot_labels))
+    check("index.html 이 js/dec-policy.js · js/pricebook.js 를 불러온다",
+          'src="js/dec-policy.js"' in html and 'src="js/pricebook.js"' in html,
+          "script 태그 확인")
+    check("sw.js 가 단가표 화면 파일을 캐시 목록에 넣었다",
+          "./js/dec-policy.js" in sw and "./js/pricebook.js" in sw, "APP_SHELL 확인")
+    check("styles.css 에 확인 팝업(.ask-pop)과 단가표(.pb-) 스타일이 있다",
+          ".ask-pop" in styles and ".pb-total" in styles, "styles.css 확인")
+    appjs = (root / "js" / "app.js").read_text(encoding="utf-8")
+    check("app.js 화면 제목표에 단가표가 있다", "pricebook: ['단가표'" in appjs, "PAGE_META 확인")
+    pricebookjs = (root / "js" / "pricebook.js").read_text(encoding="utf-8")
+    check("pricebook.js 가 2026-12 정책 계산(decPolicyItems·decWirelessPoints)을 쓴다",
+          "decPolicyItems(" in pricebookjs and "decWirelessPoints(" in pricebookjs, "단가표 계산 확인")
+    decjs = (root / "js" / "dec-policy.js").read_text(encoding="utf-8")
+    check("dec-policy.js 가 검증된 12월 정책표를 담고 있다",
+          "DEC_POLICY_DATA" in decjs and "store_cut" in decjs and "amount_100_models" in decjs,
+          "정책 자료 확인")
+    opsjs = (root / "js" / "ops.js").read_text(encoding="utf-8")
+    check("ops.js 에 요금할인(선택약정) 장기기변 확인 팝업이 있다",
+          "function actAskLongTerm" in opsjs and "act-ask-longterm" in opsjs, "팝업 확인")
 
     # 비밀번호 평문 노출 확인 — 코드·화면 어디에도 남기지 않습니다.
     all_code = ""
@@ -204,9 +228,9 @@ def html_checks(root: pathlib.Path) -> list:
           all(re.match(r"https://www\.gstatic\.com/firebasejs/[\d.]+/firebase-(app|auth)-compat\.js$", s)
               for s in re.findall(r'<script src="(https?://[^"]+)"', html)),
           "외부 스크립트 의존 확인")
-    check("core.js 에 xlsx 생성 함수(xlsxBytes·zipStore)가 있고 앱 버전이 22이다",
+    check("core.js 에 xlsx 생성 함수(xlsxBytes·zipStore)가 있고 앱 버전이 23이다",
           "function xlsxBytes" in corejs and "function zipStore" in corejs and
-          "const APP_VERSION = 22;" in corejs, "core.js 확인")
+          "const APP_VERSION = 23;" in corejs, "core.js 확인")
 
     # v22 — 다회 개통 고객 강조 · 가족 고객 선택 + 관계 설정
     customersjs = (root / "js" / "customers.js").read_text(encoding="utf-8")

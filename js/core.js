@@ -4,7 +4,7 @@
    데이터 모델, 저장소(localStorage), 공통 유틸, 시드 데이터, 공용 UI 헬퍼
    ========================================================================== */
 
-const APP_VERSION = 22;
+const APP_VERSION = 23;
 const STORE_KEY = 'gwanbo-store-crm-v1';
 
 const ALERT_TIMES = ['10:00', '14:00', '17:00', '19:50'];
@@ -211,6 +211,12 @@ const SUPPORT_TYPE_POLICY = { '공시지원금': '단말할인', '선택약정':
 const PLAN_BASIS_BY_SUPPORT = { '공시지원금': 184, '선택약정': 124 };
 /* 개통 등록에서 기본으로 자동 적용하는 정책 (앞에 있는 것부터) */
 const AUTO_POLICY_CODES = ['MRA-03', 'MRA-01', 'MRA-00-01'];
+/* v23 — 2026-12 정책표의 무선 수수료 정책 (금액이 있는 것만 자동으로 들어갑니다) */
+const DEC_AUTO_POLICY_CODES = ['MRA-01', 'MRA-02', 'MRA-02-01', 'MRA-03', 'MRA-04', 'MRA-05', 'MBA-06', 'MBA-05', 'MBA-02-01', 'MBA-02-02'];
+function autoPolicyCodesFor(month) {
+  const m = String(month || '');
+  return /^\d{4}-\d{2}$/.test(m) && m >= '2026-12' ? DEC_AUTO_POLICY_CODES : AUTO_POLICY_CODES;
+}
 const POLICY_CONTRACTS = ['12', '24', '12/24', '무약정'];
 const POLICY_SUPPORTS = ['단말할인', '요금할인', '단말할인+요금할인'];
 
@@ -1078,19 +1084,30 @@ function modelMatchScore(deviceModel, devicePetname, row) {
   }
   return 0;
 }
-function unitRowFor(month, code, segment, model) {
+function unitRowFor(month, code, segment, model, capacity) {
   // '펫네임 (모델명)' 으로 들어와도 모델명·펫네임 어느 쪽으로든 찾습니다.
   const raw = String(model == null ? '' : model).trim();
   const parsed = parseDeviceLabel(raw);
   const deviceModel = parsed.model || raw;
   const devicePetname = parsed.petname || '';
-  let hit = null;
+  const wantCap = String(capacity == null ? '' : capacity).trim().toUpperCase();
+  const all = [];
   let best = 0;
   unitRowsOf(month, code, segment).forEach(function (r) {
     const score = modelMatchScore(deviceModel, devicePetname, r);
-    if (score > best) { best = score; hit = r; }
+    if (score > 0) all.push({ row: r, score: score });
+    if (score > best) best = score;
   });
-  return hit;
+  if (!best) return null;
+  const scored = all.filter(function (x) { return x.score === best; }).map(function (x) { return x.row; });
+  const hit = scored[0];
+  // 용량별로 금액이 다른 정책(폴더블8)은 고른 용량의 행을 먼저 씁니다.
+  const caps = scored.filter(function (r) { return String(r.capacity || '').toUpperCase() === wantCap; });
+  if (wantCap && caps.length) return caps[0];
+  const plain = scored.filter(function (r) { return !String(r.capacity || '').trim(); });
+  if (plain.length) return plain[0];
+  if (caps.length) return caps[0];
+  return hit || scored[0];
 }
 function unitValue(row, joinType) {
   if (!row) return 0;
@@ -1099,7 +1116,7 @@ function unitValue(row, joinType) {
   return amountNum(row.mnp);
 }
 /* 조건(구간·가입유형·모델)에 맞는 정책과 단가를 찾습니다. */
-function recommendPolicies(month, segment, joinType, model) {
+function recommendPolicies(month, segment, joinType, model, capacity) {
   const out = [];
   policiesOf().forEach(function (p) {
     if (!policyActive(p)) return;
@@ -1109,7 +1126,7 @@ function recommendPolicies(month, segment, joinType, model) {
       const names = [String(model), parsed.model, parsed.petname].map(function (v) { return String(v || '').toUpperCase(); }).filter(Boolean);
       if (names.indexOf(String(p.planLimit).toUpperCase()) !== -1) return;
     }
-    const row = unitRowFor(month, p.code, segment, model);
+    const row = unitRowFor(month, p.code, segment, model, capacity);
     if (!row || row.disabled) return;
     out.push({ policy: p, row: row, amount: unitValue(row, joinType) });
   });
@@ -1146,6 +1163,8 @@ function blankDB() {
     skillCriteria: {},
     unitSeedVersion: 0,
     decSeedVersion: 0,
+    // 0 = 아직 v23 12월 전체 정책(정책 카드 + 단가 행)을 한 번 채우기 전입니다.
+    decPolicySeedVersion: 0,
     // 0 = 아직 v20 단가표 이름(모델명 ↕ 펫네임) 한 번 채우기 전입니다. migrate() 에서 한 번만 채웁니다.
     unitNameFillVersion: 0,
     // 0 = 아직 v18 정리(예시 자료 비우기·단종 모델 제거) 전입니다. migrate() 에서 한 번만 정리합니다.
@@ -1230,6 +1249,7 @@ function migrate(raw) {
   ensureModelMaster(out);
   ensurePolicyUnitSeed(out, false);
   ensureDecemberMRA01Seed(out);
+  if (typeof ensureDec2026PolicySeed === 'function') ensureDec2026PolicySeed(out);
   // v18 — 예시 자료와 단종 모델(SM-A166N)을 한 번만 정리합니다. (직접 넣은 자료는 그대로)
   dropRetiredModels(out);
   purgeDemoBusinessData(out);
@@ -1246,15 +1266,38 @@ function migrate(raw) {
   return out;
 }
 
+/* v23 — 버전을 올리기 전(v22) 이 기기의 자료를 한 벌 그대로 남겨 둡니다.
+   관보님이 "별로면 그전 버전으로 돌아갈 수 있게"라고 해서, 새 코드가 자료를 손대기 전
+   원본 JSON 을 브라우저에 그대로 보관합니다. (백업·설정에서 파일로도 내려받을 수 있음) */
+const PRE_UPGRADE_BACKUP_KEY = 'gwanbo-crm-backup-v22';
+const PRE_UPGRADE_BACKUP_MAX = 3500000;   // 너무 큰 자료는 저장 공간을 지키려고 건너뜁니다.
+function savePreUpgradeBackup(rawText) {
+  const raw = String(rawText || '');
+  if (!raw || raw.length > PRE_UPGRADE_BACKUP_MAX) return false;
+  try {
+    if (localStorage.getItem(PRE_UPGRADE_BACKUP_KEY)) return false;
+    localStorage.setItem(PRE_UPGRADE_BACKUP_KEY, raw);
+    return true;
+  } catch (e) {
+    console.warn('v22 자료 백업을 남기지 못했습니다.', e);
+    return false;
+  }
+}
+function preUpgradeBackupText() {
+  try { return localStorage.getItem(PRE_UPGRADE_BACKUP_KEY) || ''; } catch (e) { return ''; }
+}
+
 function loadDB() {
   let loaded = null;
+  let rawText = '';
   try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (raw) loaded = JSON.parse(raw);
+    rawText = localStorage.getItem(STORE_KEY) || '';
+    if (rawText) loaded = JSON.parse(rawText);
   } catch (e) {
     console.warn('저장된 데이터를 읽지 못했습니다.', e);
   }
   if (loaded && Array.isArray(loaded.customers)) {
+    if (Number(loaded.version || 0) < 23) savePreUpgradeBackup(rawText);
     DB = migrate(loaded);
     App.lastSaved = DB.updatedAt ? new Date(DB.updatedAt) : null;
   } else {
@@ -1312,6 +1355,7 @@ function emptyDB() {
   seedPolicyCards(db);
   ensureModelMaster(db);
   ensureDecemberMRA01Seed(db);
+  if (typeof ensureDec2026PolicySeed === 'function') ensureDec2026PolicySeed(db);
   db.demoPurgeVersion = DEMO_PURGE_VERSION;
   db.retiredModelVersion = RETIRED_MODEL_VERSION;
   db.unitNameFillVersion = UNIT_NAME_FILL_VERSION;
@@ -1503,6 +1547,8 @@ const UNPRICED_MODELS = ['AIP17', 'AIP17PM', 'AIP17E', 'AIP-AIR', 'AIP18P'];
 const DEC_2026_MRA01_MONTH = '2026-12';
 const DEC_2026_MRA01_CODE = 'MRA-01';
 const DEC_2026_MRA01_CUT = 30000;
+/* v23 — 매장 차감은 가입유형별입니다. 신규(010) −40,000 · 번이(MNP)·기변 −30,000 */
+const DEC_2026_MRA01_CUTS = { '010': 40000, 'MNP': 30000, '기변': 30000 };
 const DEC_2026_MRA01_NOTE = '1월 정책 및 공시지원금 미운영 예정';
 /* 사진 구간 → 화면 구간 (SEGMENT_KEYS 순서) */
 const DEC_2026_MRA01_SEG_MAP = [0, 0, 1, 2, 2, 3, 3];
@@ -1669,9 +1715,10 @@ const DEC_2026_MRA01_ROWS = [
     groups: [[100,50,50],[100,50,50],[100,50,50],[100,50,50]] }
 ];
 
-/* 사진 단가(천 원) → 저장 단가(원). 매장 기준 −30,000원을 뺍니다. */
-function dec2026Unit(photoValue) {
-  return Math.round(Number(photoValue) || 0) * 1000 - DEC_2026_MRA01_CUT;
+/* 사진 단가(천 원) → 저장 단가(원). 매장 차감(010 −4만 · MNP/기변 −3만)을 뺍니다. */
+function dec2026Unit(photoValue, joinType) {
+  const cut = DEC_2026_MRA01_CUTS[joinType] != null ? DEC_2026_MRA01_CUTS[joinType] : DEC_2026_MRA01_CUT;
+  return Math.round(Number(photoValue) || 0) * 1000 - cut;
 }
 
 /* MODEL_MASTER(상수) 에서 같은 기기를 찾습니다 — K 표기·코드만 다른 같은 모델도 포함 */
@@ -1838,7 +1885,7 @@ function ensureDecemberMRA01Seed(db) {
     const note = item.red ? DEC_2026_MRA01_NOTE : '';
     SEGMENT_KEYS.forEach(function (seg, i) {
       const group = item.groups[DEC_2026_MRA01_SEG_MAP[i]] || [0, 0, 0];
-      const v = [dec2026Unit(group[0]), dec2026Unit(group[1]), dec2026Unit(group[2])];
+      const v = [dec2026Unit(group[0], '010'), dec2026Unit(group[1], 'MNP'), dec2026Unit(group[2], '기변')];
       const key = [month, code, seg, String(item.model).toUpperCase()].join('|');
       const existing = byKey[key];
       if (existing) {
@@ -2258,6 +2305,23 @@ ACTIONS['family-unlink'] = function (el) {
   familyLinkRender(root);
 };
 
+/* 직전 개통일로부터 지난 날수 (180일 이내 기변 · 730일 초과 장기기변 판정)
+   · 지금 고치는 건(excludeId)은 빼고, 개통일보다 앞선 가장 최근 개통을 봅니다. */
+function prevActivationDays(customerId, excludeId, dateISO) {
+  const id = String(customerId || '');
+  if (!id) return null;
+  const base = String(dateISO || todayISO()).slice(0, 10);
+  let best = '';
+  (DB.activations || []).forEach(function (a) {
+    if (!a || a.customerId !== id || a.id === excludeId) return;
+    const d = String(a.date || '').slice(0, 10);
+    if (!d || d > base) return;
+    if (d > best) best = d;
+  });
+  if (!best) return null;
+  return Math.max(0, Math.round((parseISO(base) - parseISO(best)) / 86400000));
+}
+
 function lastActivation(customerId) {
   const list = DB.activations.filter(function (a) { return a.customerId === customerId; });
   list.sort(byDateDesc('date'));
@@ -2525,6 +2589,7 @@ function openModal(html, opts) {
 }
 function closeModal() {
   const dlg = document.getElementById('modal');
+  if (typeof closeAskPop === 'function') closeAskPop();
   if (dlg && dlg.open) dlg.close();
 }
 function toast(msg, tone) {
@@ -2541,6 +2606,46 @@ function toast(msg, tone) {
   }, 2600);
 }
 function confirmDo(message) { return window.confirm(message); }
+
+/* ------------------------------ 확인 팝업(작은 창) ------------------------------
+   · 개통 등록 창(<dialog>) 위에서도 눌리도록, 열려 있는 대화상자 안에 붙입니다.
+   · 물어보기만 하고, 고르면 onYes / onNo 를 부릅니다. (화면을 닫지 않음)
+   ------------------------------------------------------------------------------ */
+function closeAskPop() {
+  const el = document.getElementById('ask-pop');
+  if (el && el.parentNode) el.parentNode.removeChild(el);
+}
+function askPop(opts) {
+  opts = opts || {};
+  if (typeof document === 'undefined' || !document.body) return;
+  closeAskPop();
+  const dlg = document.getElementById('modal');
+  const host = dlg && dlg.open ? dlg : document.body;
+  const el = document.createElement('div');
+  el.id = 'ask-pop';
+  el.className = 'ask-pop';
+  el.innerHTML = '<div class="ask-card" role="dialog" aria-modal="true" aria-labelledby="ask-title">' +
+      '<h3 id="ask-title">' + esc(opts.title || '확인') + '</h3>' +
+      (opts.body ? '<div class="ask-body">' + opts.body + '</div>' : '') +
+      '<div class="ask-actions">' +
+        '<button type="button" class="btn ghost" data-ask="no">' + esc(opts.noLabel || '아니오') + '</button>' +
+        '<button type="button" class="btn primary" data-ask="yes">' + esc(opts.yesLabel || '예') + '</button>' +
+      '</div>' +
+    '</div>';
+  el.addEventListener('click', function (e) {
+    if (e.target === el) { closeAskPop(); return; }
+    const btn = e.target.closest ? e.target.closest('[data-ask]') : null;
+    if (!btn) return;
+    const yes = btn.getAttribute('data-ask') === 'yes';
+    closeAskPop();
+    if (yes && typeof opts.onYes === 'function') opts.onYes();
+    if (!yes && typeof opts.onNo === 'function') opts.onNo();
+  });
+  host.appendChild(el);
+  const first = el.querySelector('[data-ask="yes"]');
+  if (first) setTimeout(function () { try { first.focus({ preventScroll: true }); } catch (e) { try { first.focus(); } catch (e2) {} } }, 20);
+  return el;
+}
 
 /* -------------------------------- 내보내기 -------------------------------- */
 function csvCell(v) {

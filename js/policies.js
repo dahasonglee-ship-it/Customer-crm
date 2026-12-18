@@ -202,6 +202,13 @@ function unitTableHtml() {
     });
   }
   if (!rows.length) {
+    const decOnly = typeof DEC_POLICY_DATA !== 'undefined' && (DEC_POLICY_DATA.policies || {})[code] &&
+      !(DB.unitPrices || []).some(function (r) { return r.month === month && r.code === code; });
+    if (decOnly) {
+      return '<div style="padding:0">' + emptyState('🧾', code + ' 는 기기와 상관없는 정책입니다',
+        '이 정책은 기기별 단가 행 대신 요금제 구간·가입유형으로 금액이 정해집니다. [단가표] 메뉴에서 조건을 넣어 확인하세요.',
+        '<a class="btn primary small" href="#/pricebook">단가표에서 확인</a>') + '</div>';
+    }
     return '<div style="padding:0">' + emptyState('📋', segmentLabel(segment) + ' 단가가 없습니다',
       '이 구간에 기종별 단가를 추가해 주세요. 엑셀에서 복사한 여러 줄을 붙여넣을 수도 있습니다.',
       '<button class="btn primary small" data-action="pol-add-row" data-count="5">+ 5행 추가</button>') + '</div>';

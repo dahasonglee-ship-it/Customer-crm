@@ -7,8 +7,8 @@
    · 새 버전이 배포되면 CACHE_VERSION 을 올리세요. install 에서 skipWaiting,
      activate 에서 옛 캐시 삭제 + clients.claim 으로 옛 화면이 계속 뜨는 일을 막습니다.
    ============================================================================ */
-/* v22 — 다회 개통 고객 ★ 재개통 강조 · 생년월일 검색 · 가족 고객 선택 + 관계 설정 */
-const CACHE_VERSION = 'customer-crm-v22';
+/* v23 — 12월 전체 정책·수수료 · 장기기변 확인 팝업 · 단가표 메뉴 */
+const CACHE_VERSION = 'customer-crm-v23';
 const CACHE_NAME = CACHE_VERSION;
 
 const APP_SHELL = [
@@ -19,12 +19,14 @@ const APP_SHELL = [
   './js/auth.js',
   './js/core.js',
   './js/points.js',
+  './js/dec-policy.js',
   './js/dashboard.js',
   './js/skill.js',
   './js/customers.js',
   './js/calendar.js',
   './js/ops.js',
   './js/policies.js',
+  './js/pricebook.js',
   './js/consult.js',
   './js/data.js',
   './js/app.js',
