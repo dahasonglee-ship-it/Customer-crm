@@ -295,6 +295,12 @@ function pbSyncCapacitySelect() {
 
 function pbRefresh() {
   pbSyncCapacitySelect();
+  /* 요금제를 고르면 구간 칸도 같이 맞춥니다. (화면과 계산이 어긋나지 않게) */
+  const st0 = pbState();
+  const segSel = document.querySelector ? document.querySelector('[data-pb="segment"]') : null;
+  if (segSel && segSel.value !== (st0.segment || '')) segSel.value = st0.segment || '';
+  const planSel = document.querySelector ? document.querySelector('[data-pb="plan"]') : null;
+  if (planSel && st0.plan && planSel.value !== st0.plan) planSel.value = st0.plan;
   const host = document.getElementById('pb-result');
   if (host) host.innerHTML = pbResultHtml();
   const st = pbState();

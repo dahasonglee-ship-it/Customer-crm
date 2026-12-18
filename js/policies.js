@@ -88,7 +88,7 @@ function renderPolicies(params) {
 
     (demoN
       ? '<div class="inline-warning" style="margin-bottom:14px">🧪 <b>기본 정책·단가가 들어 있습니다.</b> ' + demoN +
-        '개 정책(MRA-03 소매 활력 등)과 2026-11·2026-12 단가표를 기본으로 넣어 두었습니다. 실제 단가표로 고쳐 쓰시고, ' +
+        '개 정책(MRA-01 소매 기본 등)과 2026-11·2026-12 단가표를 기본으로 넣어 두었습니다. 실제 단가표로 고쳐 쓰시고, ' +
         (isAdmin()
           ? '필요 없으면 [기본 정책·단가 비우기]를 누르세요. ' +
             '<button class="btn ghost small" data-action="pol-clear-demo" style="margin-left:8px">기본 정책·단가 비우기</button>'
