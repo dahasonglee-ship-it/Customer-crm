@@ -271,7 +271,30 @@ function pbApplyState(el) {
   if (key === 'deviceKind') { st.deviceKind = el.checked ? '2nd' : '단말'; return; }
 }
 
+/* 기기를 바꾸면 용량 칸의 선택지를 그 기기에 맞춰 바꿉니다. (256G/512G) */
+function pbSyncCapacitySelect() {
+  const st = pbState();
+  const sel = document.querySelector ? document.querySelector('[data-pb="capacity"]') : null;
+  const mm = (DEC_POLICY_DATA.models || {})[st.model];
+  const caps = mm && Array.isArray(mm.capacities) ? mm.capacities.map(function (c) { return String(c).toUpperCase(); }) : [];
+  if (caps.length) {
+    if (caps.indexOf(st.capacity) === -1) st.capacity = caps[0];
+  } else {
+    st.capacity = '';
+  }
+  if (!sel) return;
+  const want = caps.length ? caps : [''];
+  const html = ['<option value="">해당 없음</option>'].concat(caps.map(function (c) {
+    return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
+  })).join('');
+  sel.innerHTML = html;
+  sel.disabled = !caps.length;
+  sel.value = caps.length ? st.capacity : '';
+  if (want.length && caps.length) sel.value = st.capacity;
+}
+
 function pbRefresh() {
+  pbSyncCapacitySelect();
   const host = document.getElementById('pb-result');
   if (host) host.innerHTML = pbResultHtml();
   const st = pbState();
